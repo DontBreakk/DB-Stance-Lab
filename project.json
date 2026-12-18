@@ -1,0 +1,7 @@
+{
+  "name": "DB Stance Lab",
+  "repo": "https://github.com/DontBreakk/DB-Stance-Lab",
+  "_repo": "The GitHub page. Announcements, Report a problem and the README links read it. Empty: those stay off.",
+  "models_url": "",
+  "_models_url": "Where the app downloads models.zip from (https only). Empty: the latest GitHub release's models.zip asset of repo."
+}

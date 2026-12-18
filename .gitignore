@@ -1,0 +1,12 @@
+data/
+Saves/
+__pycache__/
+.venv/
+tools/node_modules/
+models.zip
+models.zip.part
+tools/cache/
+dist/
+Saves-test/
+AI/
+devtools/

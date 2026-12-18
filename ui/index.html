@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DB Stance Lab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="stance.css">
+<script type="importmap">{"imports": {"three": "./vendor/three/build/three.module.min.js", "three/addons/": "./vendor/three/examples/jsm/"}}</script>
+</head>
+<body>
+<div class="news" id="news" role="status" hidden></div>
+<header class="top">
+  <div class="brand"><span class="mark">DB</span><span class="word">Stance Lab</span></div>
+  <div class="chips">
+    <button class="chip" id="chip-account" type="button"><span class="dot"></span><span class="k">Account</span><span class="v" id="v-account">…</span></button>
+    <button class="chip" id="chip-device" type="button"><span class="dot"></span><span class="k">PS5</span><span class="v" id="v-device">…</span></button>
+    <button class="chip" id="chip-save" type="button"><span class="dot"></span><span class="k">Save</span><span class="v" id="v-save">…</span></button>
+    <button class="chip chip-report" id="chip-report" type="button" title="Report a problem on the GitHub page"><span class="k">Report a problem</span></button>
+    <button class="chip chip-set" id="chip-settings" type="button" hidden><span class="k">Settings</span></button>
+  </div>
+</header>
+
+<main class="app">
+  <section class="board" aria-label="Garage">
+    <div class="board-bar">
+      <h2>Garage</h2><span class="count" id="count"></span>
+      <span class="grow"></span>
+      <div class="legend"><span><i class="ico parked"></i>Parked</span><span><i class="ico registered"></i>Registered</span></div>
+      <input id="filter" type="search" placeholder="Search cars" autocomplete="off">
+    </div>
+    <div class="board-body" id="tree"><p class="empty">Pick a save to see your cars.</p></div>
+  </section>
+  <aside class="drawer" id="drawer" aria-label="Car" hidden></aside>
+</main>
+<section class="modify" id="modify" aria-label="Modify" hidden></section>
+<nav class="actions" aria-label="Car actions">
+  <button data-act="modify" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-.6-.6-2.4z"/></svg>Modify</button>
+  <button data-act="rename" disabled><svg viewBox="0 0 24 24"><path d="M4 20h4l10-10-4-4L4 16zM14 6l4 4"/></svg>Rename</button>
+  <button data-act="replace" disabled><svg viewBox="0 0 24 24"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>Replace</button>
+  <button data-act="duplicate" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Duplicate</button>
+  <button data-act="remove" class="danger" disabled><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Remove</button>
+  <button data-act="share" disabled><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-4M8.2 13l7.6 4"/></svg>Share</button>
+  <button data-act="import" class="always"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Import</button>
+</nav>
+
+<div class="boot" id="wizard" hidden>
+  <div class="term" role="dialog" aria-label="DB Terminal">
+    <div class="term-h"><span>DONTBREAK // WORKSHOP OS</span><span class="pill" id="term-pill">ONLINE</span></div>
+    <h1>DB TERMINAL V1.0.0</h1>
+    <p class="term-l">INITIALIZING WORKSHOP ENVIRONMENT...</p>
+    <div id="term-lines"></div>
+    <div id="term-foot"></div>
+    <p class="term-credit"><button class="t-link" data-do="about">About..</button></p></div>
+</div>
+
+<div class="overlay" id="panel" hidden><div class="sheet" id="sheet"></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script src="stance.js"></script>
+<script type="module" src="modify.js"></script>
+<script type="module" src="workorder.js"></script>
+<script type="module" src="actions.js"></script>
+</body>
+</html>
