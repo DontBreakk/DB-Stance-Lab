@@ -322,8 +322,8 @@ tr.arrow button:hover { background: #efe797; }
 .wo-nav .cancel { border-color: #7a2a20; color: #ffb4a8; }
 
 .preview-tag { margin: 12px 0 0; padding: 6px 10px; border-radius: 8px; background: #2a2210; color: #e9c46a; font-size: 12px; text-align: center; }
-.susp { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.susp button { padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); text-align: left; }
+.susp { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.susp button { padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); text-align: left; }
 .susp button b { display: block; color: var(--text); font-size: 15px; margin-bottom: 2px; }
 .susp button span { font-size: 11px; }
 .susp button.on { border-color: var(--accent); background: #2a1710; }
@@ -665,3 +665,4 @@ button.sig:disabled { cursor: default; }
 .about h3 { margin: 0 0 10px; } .about h4, .about h5 { margin: 16px 0 6px; }
 .about ul { margin: 6px 0 10px 18px; padding: 0; } .about p { line-height: 1.5; }
 .about a { color: #86d3a3; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }

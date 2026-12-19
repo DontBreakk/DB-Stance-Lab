@@ -134,7 +134,13 @@ function bootLines() {
   else if (!(c && st.paired)) L.push(wait('SEARCHING SAVE FILES'));
   else if (dl && busy) {
     const power = st.job.stage === 'need_power' || st.job.needPower;
-    L.push({tag: 'RUNNING', text: 'SEARCHING SAVE FILES', sub: `${power ? '<div class="t-power">PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY</div>' : ''}${jobLine(['download'])}`});
+    L.push({tag: 'RUNNING', text: 'DOWNLOADING SAVES FROM THE PS5', sub: `<div class="t-sub">1. KEEP THE PS5 ON AND STANCE LAB OPEN.<br>2. WHEN ASKED, PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY.<br>3. WAIT FOR THE DOWNLOAD, THEN PICK A SAVE SLOT BELOW.</div>
+      ${power ? '<div class="t-power">PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY</div>' : ''}${jobLine(['download'])}
+      <div class="t-row"><button class="t-btn" data-do="dlcancel"${S.dlCancel ? ' disabled' : ''}>${S.dlCancel ? 'CANCELLING...' : 'CANCEL'}</button></div>`});
+  } else if (dl && st.job.error?.code === 'cancelled' && st.hasSession) {
+    const cur = st.snapshot?.date;
+    L.push({tag: 'OK', text: `DOWNLOAD CANCELLED · KEPT ${cur ? histName(cur).toUpperCase() : 'THE SAVE ALREADY ON THIS COMPUTER'}`,
+      sub: `<div class="t-row"><button class="t-link" data-do="download">DOWNLOAD AGAIN</button></div>`});
   } else if (!st.hasSession || (dl && st.job.error)) {
     L.push({tag: 'ATTN', text: 'NO SAVE FILE FOUND', sub: `${dl && st.job.error ? jobLine(['download']) : ''}<div class="t-sub">DOWNLOAD FROM THE PS5, THEN PRESS ITS POWER BUTTON ONCE WHEN ASKED. IF IT NEVER ASKS, RESTART THE PS5 (PS BUTTON > POWER > RESTART PS5) AND TRY AGAIN.</div>
       <div class="t-row"><button class="t-btn" data-do="download">> DOWNLOAD</button></div>${histHtml()}${XROW}`});
@@ -187,7 +193,11 @@ function renderWizard() {
     $('#term-lines').innerHTML = '<div class="t-line"><span class="t-tag attn">[ ATTN ]</span><span>ENGINE NOT RUNNING. START RUN-STANCE-LAB.BAT</span></div>'; return; }
   const ready = stepNow() >= 4 && !!S.garage && !!MP.st?.available;
   if (stepNow() < 4) S.booted = false;
-  if ((S.booted && ready) || S.panelOpen) { w.hidden = true; return; }
+  // A download from the PS5 takes over the screen until it ends (owner, 19 Dec 2026): steps, progress and Cancel.
+  const dlBusy = st.job?.kind === 'download' && st.job.status === 'running';
+  if (!dlBusy) S.dlCancel = false;
+  if (!dlBusy && ((S.booted && ready) || S.panelOpen)) { w.hidden = true; return; }
+  if (dlBusy) { S.booted = false; if (S.panelOpen) closePanel(); }
   w.hidden = false;
   if (st.version) $('.term h1').textContent = 'DB TERMINAL V' + st.version;
   const L = bootLines(), host = $('#term-lines');
@@ -259,10 +269,12 @@ document.addEventListener('click', async e => {
     if (d === 'other') { S.discovered = null; closePanel(); await doDiscover(); }
     if (d === 'discover') await doDiscover();
     if (d === 'ip') { const ip = $('#ip')?.value.trim(); if (ip) await api('/api/console', {host: ip}); }
-    if (d === 'download') { await api('/api/download', {}); closePanel(); }
+    if (d === 'download') { S.booted = false; closePanel(); await api('/api/download', {}); S.st = await api('/api/state').catch(() => S.st); renderWizard(); }
+    if (d === 'dlcancel') { S.dlCancel = true; renderWizard(); await api('/api/cancel', {}).catch(() => {}); }
     if (d === 'autosave') { S.showAuto = !S.showAuto; if (S.panelOpen) $('#chip-save').onclick(); else renderWizard(); }
     if (d === 'begin') begin();
     if (d === 'about') openAbout();
+    if (d === 'issue') openIssue();
     if (d === 'mdl') { const url = ($('[data-models-url]')?.value || '').trim(); try { localStorage.setItem('dbsl.modelsUrl', url); } catch {}
       try { await api('/api/models/download', {url}); } catch (e) { toast(MP_ERR[e.code] ? MP_ERR[e.code].toLowerCase() : e.message); } modelsPoll(); }
     if (d === 'mdlopen') { const url = ($('[data-models-url]')?.value || '').trim(); if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener'); else toast('That link has to start with https://'); }
@@ -469,7 +481,7 @@ const PROJ = {info: null};
 async function loadProject() {
   try { PROJ.info = await api('/api/project'); } catch { return; }
   const rep = $('#chip-report');
-  rep.hidden = false; rep.disabled = !PROJ.info.issues; rep.title = PROJ.info.issues ? 'Report a problem on the GitHub page' : 'The GitHub page is not set yet (project.json)';
+  rep.hidden = false; rep.disabled = false; rep.title = 'Save a troubleshooting log and report a problem';
   if (!PROJ.info.repo) return;
   try { const a = await api('/api/announce'); showNews(a); } catch {  }
 }
@@ -488,11 +500,16 @@ document.addEventListener('click', e => {
   localStorage.setItem('dbsl.news', JSON.stringify([...seenNews(), x.dataset.news].slice(-50)));
   x.closest('.news-i').remove(); if (!$('#news').children.length) $('#news').hidden = true;
 });
-$('#chip-report').onclick = () => {
+const openIssue = () => {
   const p = PROJ.info; if (!p?.issues) return;
-  const st = S.st || {}, body = `**What happened**\n\n\n**What you expected**\n\n\n**Steps**\n1. \n\n---\nDB Stance Lab ${p.version} · ${st.localEdit ? (st.platform?.source || 'local') + ' save file' : 'PS5'} · ${navigator.userAgentData?.platform || navigator.platform || ''}`;
+  const st = S.st || {}, body = `**What happened**\n\n\n**What you expected**\n\n\n**Steps**\n1. \n\n**Troubleshooting log**\nAttach the file from "Save troubleshooting log".\n\n---\nDB Stance Lab ${p.version} · ${st.localEdit ? (st.platform?.source || 'local') + ' save file' : 'PS5'} · ${navigator.userAgentData?.platform || navigator.platform || ''}`;
   window.open(p.issues + '?' + new URLSearchParams({body}), '_blank', 'noopener');
 };
+// Owner, 19 Dec 2026: a troubleshooting log from engine start, saved as a file to send with the report.
+$('#chip-report').onclick = () => openPanel(`<h3>Report a problem</h3>
+  <p>1. Save the troubleshooting log: everything Stance Lab did since it started (folders on this computer are hidden).</p>
+  <p>2. Open the GitHub page, describe what happened and attach the log file.</p>
+  <div class="row"><a class="btn p" href="/api/local-support-log" download>Save troubleshooting log</a>${PROJ.info?.issues ? '<button class="btn" data-do="issue">Open the GitHub page</button>' : ''}<button class="btn" data-do="close">Close</button></div>`);
 function md(text) {
   const inline = t => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\*([^*]+)\*/g, '<i>$1</i>')
     .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')

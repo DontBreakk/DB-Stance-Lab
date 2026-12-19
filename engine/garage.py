@@ -22,6 +22,7 @@ import garagetracker as gt
 import garagestock as gs
 import garagevariants as gvar
 import garagearmed as garm
+import garageride as gride
 import money
 import savedit
 import standout
@@ -653,6 +654,24 @@ def _record_raw(rec):
     return raw if zlib.crc32(raw) & M32 == rec[K_REC_CRC] & M32 else None
 
 
+@functools.lru_cache(maxsize=1)
+def _model_maps():
+    named = [m for m in MODELS.values() if m.get('name')]
+    return {m['hash']: m for m in named}, {J(m['name'] + '_base_spec'): m for m in named}
+
+
+def _record_owner(raw, m):
+    # LOCAL (DB Stance Lab, 19 Dec 2026): the model a record really holds. Lucia's active vehicle row is a '86 Rancher item
+    # whose record is a Vectre; edition cars carry an edition model hash with their base car's spec. The record wins.
+    if raw is None or len(raw) < 24 or struct.unpack_from('<IIII', raw) != (len(raw), 0, 10, 1):
+        return m
+    spec, mh = struct.unpack_from('<II', raw, 16)
+    if m is not None and m.get('name') and mh == m['hash'] and spec == J(m['name'] + '_base_spec'):
+        return m
+    by_hash, by_spec = _model_maps()
+    return by_hash.get(mh) or by_spec.get(spec) or m
+
+
 def _record_model(raw):
     if raw is None or len(raw) < 24 or struct.unpack_from('<IIII', raw) != (len(raw), 0, 10, 1):
         return None
@@ -724,6 +743,7 @@ def _plates(v, recs):
         raw = _record_raw(recs[i])
         m = next((m for m in MODELS.values() if m['item'] == r['item']), None)
         p = record_plate(raw) if raw is not None else None
+        m = _record_owner(raw, m) if raw is not None else m
         if p is None or m is None or not m['name'] or struct.unpack_from('<I', raw, 16)[0] != J(m['name'] + '_base_spec'):
             car['why'] = 'layout'
             continue
@@ -813,8 +833,19 @@ def _mod_set(raw):
         if name in seen:
             raise fl.FeatureError('mod_slot_twice')
         seen.add(name)
+        if isinstance(part, list) and name in gride.RIDE:
+            ws = [_hexid(w, 'mod_unknown_part') for w in part]
+            if not 1 <= len(ws) <= RIDE_STACK or len(set(ws)) != len(ws):
+                raise fl.FeatureError('bad_request')
+            out.append((name, ws[0] if len(ws) == 1 else tuple(ws)))
+            continue
         out.append((name, None if part is None else _hexid(part, 'mod_unknown_part')))
     return out
+
+
+# LOCAL (DB Stance Lab): one ride word per slot. The game keeps only the first word of a slot when it spawns a car
+# (game-written slot 6, 19 Dec 2026), so stacks are refused. Old stacks in a save are still read and replaced cleanly.
+RIDE_STACK = 1
 
 
 def _check_mods(mh, pairs, force=False):
@@ -831,6 +862,11 @@ def _check_mods(mh, pairs, force=False):
                     or gmods.ITEM.get(part, 0) in TRACKER_ITEMS:
                 raise fl.FeatureError('mod_tracker')
             out[slot] = (part, gmods.ITEM.get(part, 0))
+            continue
+        if isinstance(part, tuple):
+            if slot not in gride.RIDE or any(w not in gride.RIDE[slot] or w not in sl[slot]['options'] for w in part):
+                raise fl.FeatureError('mod_unknown_part')
+            out[slot] = (part, 0)
             continue
         if part is None:
             if not sl[slot]['nullable'] and not force:
@@ -886,6 +922,7 @@ def _place_label(v, r):
 def _car_mods(v, recs, cars=None):
     cars = _plates(v, recs) if cars is None else cars
     by_item = {m['item']: m for m in MODELS.values()}
+    by_model = {m['hash']: m for m in MODELS.values() if m.get('name')}
     out = {}
     for r in v['vehicles']:
         car = cars.get(r['guid']) or {'key': None, 'index': None, 'why': 'layout'}
@@ -898,7 +935,9 @@ def _car_mods(v, recs, cars=None):
             continue
         raw = _record_raw(recs[car['index']])
         words = record_words(raw) if raw is not None else None
-        if words is None or m is None or not m['name'] or _record_model(raw) != m['hash']:
+        m = _record_owner(raw, m) or m
+        st['model'] = m['hash'] if m else None
+        if words is None or m is None or not m['name']:
             st['why'] = 'layout'
             continue
         if not gmods.slots(m['hash']):
@@ -907,8 +946,8 @@ def _car_mods(v, recs, cars=None):
         st['words'] = list(words)
         kids = v['kids'].get(r['guid'], ())
         for slot, ws in _slot_words(m['hash'], words).items():
-            sh = J('slotid_vmod_%s_base_%s' % (m['name'], slot))
-            rows = [k for k in kids if k['item'] in gmods.BLOCKS[slot]] if slot in gmods.BLOCK_ROWS else                 [] if slot in gmods.EXTRA_KEYS else [k for k in kids if k['slot'] == sh]
+            sh = None if gmods.tint_added(m['hash'], slot) else J('slotid_vmod_%s_base_%s' % (m['name'], slot))
+            rows = [k for k in kids if k['item'] in gmods.BLOCKS[slot]] if slot in gmods.BLOCK_ROWS else                 [] if slot in gmods.EXTRA_KEYS or sh is None else [k for k in kids if k['slot'] == sh]
             if slot in gmods.BLOCK_ROWS:
                 sh = rows[0]['slot'] if rows else None
             locked = len(ws) > 1 or len(rows) > 1 or any(k['list'] != 1 or v['kids'].get(k['guid']) for k in rows)
@@ -920,8 +959,21 @@ def _car_mods(v, recs, cars=None):
 def _mod_changes(st, want):
     words = list(st['words'])
     remove, add, changes = [], [], []
-    for slot, (new, item) in want.items():
+    # Ride slots go last, and a stack is appended at the end of the word list, as in the Vectre test that worked in game
+    # (19 Dec 2026: whole -4 kept in place, front -4 -2 and rear -4 appended last).
+    for slot, (new, item) in sorted(want.items(), key=lambda kv: kv[0] in gride.RIDE):
         ss = st['slots'][slot]
+        if _ride_stack(slot, ss):
+            put = list(new) if isinstance(new, tuple) else [] if new is None else [new]
+            mine = [w for w in ss['words'] if w not in _block_held(st['slots'])]
+            if put == mine:
+                continue
+            at = next((i for i, w in enumerate(words) if w in mine), len(words))
+            keep = [w for w in words if w not in mine]
+            at = len(keep) if len(put) > 1 else at - sum(1 for w in words[:at] if w in mine)
+            words = keep[:at] + put + keep[at:]
+            changes.append((slot, ss['word'] if len(ss['words']) <= 1 else tuple(ss['words']), new))
+            continue
         if ss['locked']:
             raise fl.FeatureError('mod_slot_locked')
         old = ss['word']
@@ -1099,6 +1151,18 @@ def _plan_mods(req, v, state):
     return plan
 
 
+def _block_held(slots):
+    return {w for s2, ss2 in slots.items() if s2 in gmods.BLOCKS and ss2.get('word') in gmods.BLOCKS[s2] for w in gmods.BLOCKS[s2][ss2['word']]}
+
+
+def _hx(w):
+    return '+'.join(fl.hexid(x) for x in w) if isinstance(w, tuple) else fl.hexid(w)
+
+
+def _ride_stack(slot, ss):
+    return slot in gride.RIDE and not ss['rows'] and all(w in gride.RIDE[slot] for w in ss['words'])
+
+
 def _forced_slots(st, r, v, want):
     name = MODELS[st['model']]['name']
     kids = v['kids'].get(r['guid'], ())
@@ -1207,22 +1271,29 @@ def _apply_mods(b, req):
         if r2 is None or st2 is None or st2['why'] is not None or list(st2['words']) != list(p['words']) or \
                 {k: x for k, x in r2['cols'].items() if k != P} != {k: x for k, x in r['cols'].items() if k != P} or \
                 r2['parent_guid'] != r['parent_guid']:
-            raise fl.FeatureError('verify_failed')
+            raise fl.FeatureError('verify_failed', '%s: part list' % model_label(st['model']))
         before_rows = sorted((k['guid'], k['item'], k['slot']) for k in v0['kids'].get(r['guid'], ()) if k['guid'] not in gone)
         after_rows = sorted((k['guid'], k['item'], k['slot']) for k in v2['kids'].get(r['guid'], ()))
         added = [x for x in after_rows if x not in before_rows]
         if sorted((i, sl) for _, i, sl in added) != sorted(p['add']) or [x for x in after_rows if x not in added] != before_rows \
                 or any(i in TRACKER_ITEMS for _, i, _ in added):
-            raise fl.FeatureError('verify_failed')
+            raise fl.FeatureError('verify_failed', '%s: inventory rows' % model_label(st['model']))
         forced_not_read = []
+        held = _block_held(st2['slots'])
         for slot, (word, item) in p['want'].items():
             ss = st2['slots'].get(slot)
-            row_item = item and not (slot in gmods.BLOCK_ROWS and not st['slots'][slot]['rows'])
+            row_item = item and not (slot in gmods.BLOCK_ROWS and not st['slots'][slot]['rows']) and \
+                not (slot not in gmods.BLOCK_ROWS and st['slots'][slot]['slot'] is None)
+            if ss is not None and slot in gride.RIDE and not ss['rows']:
+                got = [w for w in ss['words'] if w not in held]
+                if got != (list(word) if isinstance(word, tuple) else [] if word is None else [word]):
+                    raise fl.FeatureError('verify_failed', '%s: %s' % (model_label(st['model']), gmods.LABELS.get(slot, slot)))
+                continue
             ok = ss is not None and ss['word'] == word and not (slot in changed_slots and
                      [k['item'] for k in ss['rows']] != ([item] if word is not None and row_item else []))
             if not ok:
                 if not force:
-                    raise fl.FeatureError('verify_failed')
+                    raise fl.FeatureError('verify_failed', '%s: %s' % (model_label(st['model']), gmods.LABELS.get(slot, slot)))
                 forced_not_read.append(slot)
         if set(st2['words']) & set(TRACKER_WORDS) - set(st['words']):
             raise fl.FeatureError('verify_failed')
@@ -1242,9 +1313,9 @@ def _apply_mods(b, req):
         log.append({'what': 'garage', 'step': 'mods', 'model': fl.hexid(mh), 'key': p['state']['key'],
                     'label': '%s (experimental): %s (%s)' % (
                         'Mods and parts from other cars' if swapped else 'Mods', model_label(mh), _place_label(v0, r)),
-                    'from': ', '.join('%s %s' % (gmods.LABELS[sl], fl.hexid(o) if o is not None else 'stock') for sl, o, _ in p['changes'] if sl != 'active_config'),
-                    'to': ', '.join(('Game configuration %d' % n) if sl == 'active_config' else '%s %s' % (gmods.LABELS[sl], fl.hexid(n) if n is not None else 'stock') for sl, _, n in p['changes']),
-                    'mods': {sl: (n if sl == 'active_config' else fl.hexid(n) if n is not None else None) for sl, _, n in p['changes']},
+                    'from': ', '.join('%s %s' % (gmods.LABELS[sl], _hx(o) if o is not None else 'stock') for sl, o, _ in p['changes'] if sl != 'active_config'),
+                    'to': ', '.join(('Game configuration %d' % n) if sl == 'active_config' else '%s %s' % (gmods.LABELS[sl], _hx(n) if n is not None else 'stock') for sl, _, n in p['changes']),
+                    'mods': {sl: (n if sl == 'active_config' else (_hx(n) if n is not None else None)) for sl, _, n in p['changes']},
                     'rows': {'added': len(p['add']), 'removed': len(p['remove'])}, 'experimental': True, 'tested': False,
                     **({'forced': True, 'forcedNotRead': [gmods.LABELS.get(sl, sl) for sl in p.get('forcedNotRead') or ()]}
                        if p.get('force') else {})})
@@ -1261,7 +1332,10 @@ def _mods_view(st):
     out = {'words': [fl.hexid(w) for w in st['words'] if w not in TRACKER_WORDS],
            'slots': {sl: {'part': fl.hexid(ss['word']) if ss['word'] is not None else None,
                           'item': fl.hexid(ss['rows'][0]['item']) if len(ss['rows']) == 1 else None,
-                          'locked': ss['locked']} for sl, ss in st['slots'].items()}}
+                          'locked': ss['locked'] and not _ride_stack(sl, ss)} for sl, ss in st['slots'].items()}}
+    for sl, ss in st['slots'].items():
+        if len(ss['words']) > 1 and _ride_stack(sl, ss):
+            out['slots'][sl]['parts'] = [fl.hexid(w) for w in ss['words']]
     for sl, ss in st['slots'].items():
         if ss['word'] is not None and ss['word'] not in own[sl]['options'] and ss['word'] in _swap_slot_of():
             out['slots'][sl]['other'] = fl.hexid(_swap_index()[1].get(ss['word'], st['model']))
@@ -1272,6 +1346,7 @@ def _mod_catalogue(mh):
     return [{'slot': sl, 'hash': fl.hexid(gmods.slot_hash(sl)), 'label': gmods.LABELS[sl], 'stock': [fl.hexid(w) for w in d['stock']],
              'options': [fl.hexid(w) for w in d['options']], 'nullable': d['nullable'], 'new': sl in gmods.NEW,
              'model3d': sl not in gmods.NOT_3D, 'hidden': sl in gmods.EXTRA_KEYS,
+             **({'untested': True} if gmods.tint_added(mh, sl) else {}),
              **({'stockLabel': gmods.STOCK_LABELS[sl]} if sl in gmods.STOCK_LABELS else {})}
             for sl, d in gmods.slots(mh).items()]
 
@@ -1329,7 +1404,7 @@ def _mods_for_build(mh, d, pairs, config=None):
     st = {'words': words, 'slots': {}}
     for slot, ws in _slot_words(mh, words).items():
         st['slots'][slot] = {'word': ws[0] if len(ws) == 1 else None, 'words': ws, 'rows': [],
-                             'slot': None if slot in gmods.BLOCK_ROWS else J('slotid_vmod_%s_base_%s' % (name, slot)),
+                             'slot': None if slot in gmods.BLOCK_ROWS or gmods.tint_added(mh, slot) else J('slotid_vmod_%s_base_%s' % (name, slot)),
                              'locked': len(ws) > 1}
     new, _remove, add, _changes = _mod_changes(st, want)
     if set(new) & set(TRACKER_WORDS):
@@ -4175,8 +4250,9 @@ def _apply(b, req):
             got = record_words(bytes(by_key[o['key']][K_REC_BYTES]['$data'])) or ()
             sw = _slot_words(a['model'], got)
             want = _check_mods(a['model'], a['mods'])
-            if any(sw[sl] != ([w] if w is not None else []) for sl, (w, _i) in want.items()) or set(got) & set(TRACKER_WORDS):
-                raise fl.FeatureError('verify_failed')
+            bad = [sl for sl, (w, _i) in want.items() if sw[sl] != (list(w) if isinstance(w, tuple) else [w] if w is not None else [])]
+            if bad or set(got) & set(TRACKER_WORDS):
+                raise fl.FeatureError('verify_failed', '%s (new car): %s' % (model_label(a['model']), ', '.join(gmods.LABELS.get(sl, sl) for sl in bad) or 'tracker'))
         s.set_text(SEC_VEH, vt2)
         for p in plates:
             r = v['by_guid'][p['guid']]
@@ -4303,7 +4379,7 @@ def _apply(b, req):
                         'donor': rec, 'plate': plate, 'plateWordDropped': word, 'trunk': m['trunk'] or None,
                         'rows': len(o['rows']), 'police': bool(a.get('police')),
                         'variant': fl.hexid(a['variant']) if a.get('variant') else None,
-                        'mods': {sl: fl.hexid(w) if w is not None else None for sl, w in a['mods']} if a.get('mods') else None,
+                        'mods': {sl: _hx(w) if w is not None else None for sl, w in a['mods']} if a.get('mods') else None,
                         'standout': fl.hexid(so['key']) if so else None,
                         'slotModel': fl.hexid(a['slot_model']) if a.get('slot_model') else None,
                         'armed': bool(a.get('armed')),

@@ -317,7 +317,23 @@ def _slots(mh):
         for k, ws in src.items():
             if k in out:
                 out[k] = dict(out[k], options=tuple(out[k]['options']) + tuple(w for w in ws if w not in out[k]['options']))
+    if 'rims' in out:
+        for k, ws in (('light_tint_front', FRONT_TINTS), (TINT_SLOT, tuple(_gc.TINT_REAR))):
+            if k not in out and ws:
+                out[k] = {'options': ws, 'stock': (), 'nullable': True}
     return out
+
+
+# LOCAL (DB Stance Lab, 19 Dec 2026): headlight and tail light tint words are shared by every car, so every car with a
+# mod kit gets both tints. Where the game's own list for a model has no tint, it is experimental and written as a word
+# only (no shop row), like the tail light tint.
+FRONT_TINTS = tuple(sorted({w for mh in MODS for w in _gm.slots(mh).get('light_tint_front', {}).get('options', ())},
+                           key=lambda w: NAME.get(w, '')))
+
+
+def tint_added(mh, slot):
+    return slot in ('light_tint_front', TINT_SLOT) and slot not in _gm.slots(mh) and \
+        not (slot == TINT_SLOT and mh in _gc.TINT_MODELS)
 
 
 def slots(mh):

@@ -24,7 +24,8 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>'};
 
 const slotInfo = sl => M.cat.slots[sl];
-const base = sl => { const s = D.sent(M.car.guid); return sl in s ? s[sl] : M.car.mods?.slots?.[sl]?.part ?? null; };
+const base = sl => { const s = D.sent(M.car.guid), m = M.car.mods?.slots?.[sl]; return sl in s ? s[sl] : m?.parts || (m?.part ?? null); };
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const cur = sl => sl in M.draft ? M.draft[sl] : base(sl);
 const dirty = () => M.car && JSON.stringify(sorted(M.draft)) !== JSON.stringify(sorted(D.staged(M.car.guid)));
 const sorted = o => Object.fromEntries(Object.entries(o).sort());
@@ -44,23 +45,24 @@ const fitVal = (k, p) => (p ? FIT[k].val((M.cat?.names[p]) || '') : 0);
 const wordName = p => (p && M.cat?.names[p]) || '';
 const rideNow = get => RIDE.rideOf(wordName, get);
 let optsMemo = null;
-const rideOpts = () => (optsMemo?.cat === M.cat ? optsMemo : (optsMemo = {cat: M.cat, o: RIDE.optionsOf(wordName, sl => slotInfo(sl)?.options || [])})).o;
-const suspNow = () => M.susp || (rideNow(cur).air ? 'air' : 'static');
+const rideOpts = () => { RIDE.setMode(suspNow()); return (optsMemo?.cat === M.cat ? optsMemo : (optsMemo = {cat: M.cat, o: RIDE.optionsOf(wordName, sl => slotInfo(sl)?.options || [])})).o; };
+const suspNow = () => M.susp || RIDE.tierOf(rideNow(cur));
+const airy = () => suspNow() !== 'static';
 const axOf = sl => sl === FIT.ride.slots[1] ? 'f' : sl === FIT.ride.slots[2] ? 'r' : 'both';
-const liftPair = () => { const x = rideNow(cur); return x.air ? [x.lf || x.lr, x.lr || x.lf] : M.liftPref || [1, 1]; };
+const liftPair = () => { const x = rideNow(cur), cups = suspNow() === 'cups'; return x.air ? (cups ? [x.lf, x.lr] : [x.lf || x.lr, x.lr || x.lf]) : M.liftPref || (cups ? [0, 0] : [1, 1]); };
 const liftLinked = () => { const [a, b] = liftPair(); return !M.split.lift && a === b; };
 const fitList = (k, sl) => {
   if (k !== 'ride') return [{w: null, v: 0}, ...(slotInfo(sl)?.options || []).map(w => ({w, v: fitVal(k, w)}))].sort((a, b) => a.v - b.v);
-  if (suspNow() !== 'air') return RIDE.heights(rideOpts(), 'static').map(v => ({w: null, v}));
+  if (suspNow() !== 'air') return RIDE.heights(rideOpts(), 'static').map(v => ({w: null, v}));  // static and air cups: static range
   const ax = axOf(sl), x = rideNow(cur);
   return RIDE.airHeights(rideOpts(), ax, ax === 'f' ? x.r : x.f).map(v => ({w: null, v}));
 };
-const fitText = (k, x, ax = 'f') => { if (!(k === 'ride' && suspNow() === 'air')) return !x.v ? FIT[k].none : FIT[k].txt(x.v);
-  const L = liftPair()[ax === 'r' ? 1 : 0], d = x.v + L; return `${FIT.ride.txt(x.v)} parked · ${d ? FIT.ride.txt(d) : 'stock'} driving`; };
+const fitText = (k, x, ax = 'f') => { if (!(k === 'ride' && airy())) return !x.v ? FIT[k].none : FIT[k].txt(x.v);
+  const L = liftPair()[ax === 'r' ? 1 : 0], d = x.v + L; if (!L) return `${x.v ? FIT.ride.txt(x.v) : 'Stock'} · static, no air`; return `${FIT.ride.txt(x.v)} parked · ${d ? FIT.ride.txt(d) : 'stock'} driving`; };
 function rideSet(hf, hr, lifts) {
   const o = rideOpts(), [all, f, r] = FIT.ride.slots;
   let w = null;
-  if (suspNow() === 'air') {
+  if (airy()) {
     const [pf, pr] = lifts || liftPair(), L = RIDE.nearLifts(o, hf, hr, pf, pr, !lifts && liftLinked());
     w = L && RIDE.airWords(o, hf, hr, L[0], L[1])[0];
   }
@@ -69,11 +71,15 @@ function rideSet(hf, hr, lifts) {
   setSlot(all, w.all); setSlot(f, w.f); setSlot(r, w.r);
 }
 function setLift(ax, L) {
-  const x = rideNow(cur), [lf, lr] = liftPair(), pair = ax === 'both' ? [L, L] : ax === 'f' ? [L, lr] : [lf, L];
+  const x = rideNow(cur), [lf, lr] = liftPair(), pair = ax === 'both' ? [L, L] : RIDE.pairFor(rideOpts(), ax, x.f, x.r, L, ax === 'f' ? lr : lf) || (ax === 'f' ? [L, lr] : [lf, L]);
   if (ax !== 'both') M.split.lift = true;
-  M.liftPref = pair; rideSet(x.f, x.r, pair); setStance(stanceNow());
+  M.liftPref = pair;
+  const o = rideOpts(), h = RIDE.airWords(o, x.f, x.r, ...pair).length ? [x.f, x.r] : RIDE.nearHeights(o, x.f, x.r, ...pair) || [x.f, x.r];
+  if (h[0] !== h[1]) M.split.ride = true;
+  rideSet(h[0], h[1], pair); setStance(stanceNow());
 }
-const liftList = ax => { const x = rideNow(cur), [lf, lr] = liftPair(); return RIDE.liftsAt(rideOpts(), ax, x.f, x.r, ax === 'f' ? lr : lf); };
+const liftList = ax => { const x = rideNow(cur), [lf, lr] = liftPair(), o = rideOpts(); return (suspNow() === 'cups' && ax !== 'both' ? RIDE.liftsWith(o, ax, ax === 'f' ? lr : lf) : RIDE.liftsAt(o, ax, x.f, x.r, ax === 'f' ? lr : lf)).filter(L => L || ax !== 'both'); };
+const liftTxt = L => L ? `+${L} cm` : 'Static';
 function liftStep(ax, d) {
   const ls = liftList(ax), L = liftPair()[ax === 'r' ? 1 : 0], i = ls.indexOf(L), n = Math.max(0, Math.min(ls.length - 1, (i < 0 ? 0 : i) + d));
   M.kbd = 'lift:' + ax; if (ls[n] !== L) setLift(ax, ls[n]); else render();
@@ -86,7 +92,7 @@ function fitRide() {
 const hasFit = k => FIT[k].slots.every(slotInfo) && (k !== 'ride' || fitList('ride').length > 1);
 const axleVal = (k, ax, get) => { if (k === 'ride') return rideNow(get)[ax]; const [all, f, r] = FIT[k].slots, own = get(ax === 'f' ? f : r); return own ? fitVal(k, own) : fitVal(k, get(all)); };
 const fitLinked = k => k === 'ride' ? !M.split.ride && rideNow(cur).f === rideNow(cur).r : !M.split[k] && !cur(FIT[k].slots[1]) && !cur(FIT[k].slots[2]);
-function setSlot(sl, val) { if (val === base(sl)) delete M.draft[sl]; else M.draft[sl] = val; }
+function setSlot(sl, val) { if (same(val, base(sl))) delete M.draft[sl]; else M.draft[sl] = val; }
 function setFit(k, ax, v) {
   if (k === 'ride') { const x = rideNow(cur); if (ax !== 'both') M.split.ride = true; rideSet(ax === 'r' ? x.f : v, ax === 'f' ? x.r : v); return; }
   const [all, f, r] = FIT[k].slots;
@@ -125,10 +131,10 @@ const stanceNow = () => { const s = cur('_stance'), o = s ? {...STANCE0, ...s, f
     if (hasFit('width')) o[ax].w = axleVal('width', ax, cur) - axleVal('width', ax, facw);
     if (hasFit('profile')) o[ax].p = axleVal('profile', ax, cur) - axleVal('profile', ax, facw);
   }
-  if (M.cat && M.airUp && suspNow() === 'air') for (const ax of ['f', 'r']) {
+  if (M.cat && M.airUp && airy()) for (const ax of ['f', 'r']) {
     o[ax].h += rideNow(cur)['l' + ax];
   }
-  if (M.cat && !M.airUp && suspNow() === 'air' && CAL.airDrop) for (const ax of ['f', 'r']) o[ax].h += CAL.airDrop;
+  if (M.cat && !M.airUp && airy() && CAL.airDrop) for (const ax of ['f', 'r']) o[ax].h += CAL.airDrop;
   o.link = false;
   return o; };
 function setStance(s, redraw = true) {
@@ -161,29 +167,33 @@ function fitHtml(k) {
       : fitSlider(k, 'Front', 'f', fitList(k, f), axleVal(k, 'f', cur)) + fitSlider(k, 'Rear', 'r', fitList(k, r), axleVal(k, 'r', cur))}
     <button class="axle-link${linked ? ' on' : ''}" data-fit-link="${k}">${linked ? ICON.link + 'Rear matches front' : ICON.unlink + 'Rear set on its own'}</button></section>`;
 }
-const range = t => { const l = t === 'air' ? RIDE.airHeights(rideOpts(), 'both') : RIDE.heights(rideOpts(), 'static'); return l.length ? `${FIT.ride.txt(l.at(-1))} to ${FIT.ride.txt(l[0])}` : ''; };
+const range = t => { rideOpts(); RIDE.setMode(t); const o = optsMemo.o, l = t === 'air' ? RIDE.airHeights(o, 'both') : RIDE.heights(o, 'static');
+  const L = t === 'air' ? RIDE.airLifts(o).filter(Boolean) : t === 'cups' ? RIDE.liftsWith(o, 'r', 0).filter(Boolean) : [];
+  RIDE.setMode(suspNow()); if (!l.length) return '';
+  const h = `${FIT.ride.txt(l.at(-1))} to ${FIT.ride.txt(l[0])}`;
+  return t === 'air' ? `${h} parked · lift up to +${L.at(-1)} cm` : t === 'cups' ? `${h} · lift one pair up to +${L.at(-1)} cm` : h; };
 function liftSlider(label, ax) {
   const ls = liftList(ax), L = liftPair()[ax === 'r' ? 1 : 0], i = Math.max(0, ls.indexOf(L)), id = 'lift:' + ax;
-  return `<div class="slide${M.kbd === id ? ' kbd' : ''}"><span>${label}</span><b>+${L} cm${ls.length > 1 ? ` · +${ls[0]} to +${ls.at(-1)} here` : ' · the only lift here'}</b>
+  return `<div class="slide${M.kbd === id ? ' kbd' : ''}"><span>${label}</span><b>${liftTxt(L)}${ls.length > 1 ? ` · ${liftTxt(ls[0])} to ${liftTxt(ls.at(-1))} here` : ' · the only lift here'}</b>
     <div class="stepper"><button class="step-b" data-lift-step="-1" data-ax="${ax}" aria-label="${label}: one step down"${i ? '' : ' disabled'}>−</button>
     <input type="range" min="0" max="${Math.max(0, ls.length - 1)}" step="1" value="${i}" data-lift data-ax="${ax}" aria-label="${label}"${ls.length > 1 ? '' : ' disabled'}>
     <button class="step-b" data-lift-step="1" data-ax="${ax}" aria-label="${label}: one step up"${i < ls.length - 1 ? '' : ' disabled'}>+</button></div></div>`;
 }
 function liftHtml() {
-  if (!hasFit('ride') || suspNow() !== 'air') return '';
+  if (!hasFit('ride') || !airy()) return '';
   const linked = liftLinked();
-  return `<section class="axle ride"><h4>Lift range</h4>
+  return `<section class="axle ride" id="lift-box"><h4>Lift range</h4>
     ${linked ? liftSlider('Front and rear', 'both') : liftSlider('Front', 'f') + liftSlider('Rear', 'r')}
     <button class="axle-link${linked ? ' on' : ''}" data-lift-link>${linked ? ICON.link + 'Rear matches front' : ICON.unlink + 'Rear set on its own'}</button>
     <div class="air-row"><button class="air-btn${M.airUp ? ' on' : ''}" data-st-air>${M.airUp ? 'Air out' : 'Air up'}</button>
-      <span class="dim">Showing the ${M.airUp ? 'driving' : 'parked'} height · A</span></div></section>`;
+      <span class="dim">Showing the ${M.airUp ? 'driving' : 'parked'} height · A</span></div>
+    ${suspNow() === 'cups' ? '<p class="dim">Air cups: one pair (front or rear) on air, the other static.</p>' : ''}</section>`;
 }
 function stanceHtml() {
-  const air = suspNow() === 'air';
-  return `<p class="saved-note"><span class="saved-tag">Written to the save</span> All of these are the game’s own options, in its own steps.</p>
+  const t = suspNow(), tier = (k, b, sub) => `<button class="${t === k ? 'on' : ''}" data-st-type="${k}"><b>${b}</b><span>${sub}</span></button>`;
+  return `<p class="saved-note"><span class="saved-tag">Written to the save</span> These are the game’s own tuning options. Everything here is possible in game; some combinations are blocked on purpose.</p>
     ${hasFit('ride') ? `<section class="axle"><h4>Suspension</h4><div class="susp">
-      <button class="${air ? '' : 'on'}" data-st-type="static"><b>Static</b><span>${range('static')}</span></button>
-      <button class="${air ? 'on' : ''}" data-st-type="air"><b>Air</b><span>${range('air')} parked, then a lift</span></button></div>
+      ${tier('static', 'Static', range('static'))}${tier('air', 'Air suspension', range('air'))}${tier('cups', 'Air cups', range('cups'))}</div>
 </section>` : ''}
     ${fitHtml('ride')}${liftHtml()}${fitHtml('camber')}${fitHtml('track')}
     <button class="mod-reset st-reset" data-st-reset>Reset stance</button>`;
@@ -464,7 +474,7 @@ function picker(sl) {
 const partRow = sl => {
   const open = M.open === sl, ch = sl in M.draft;
   return `<div class="part${open ? ' open' : ''}${ch ? ' changed' : ''}">
-    <button class="part-h" data-part="${sl}"><span>${esc(label(sl))}</span><b>${esc(nameOf(sl, cur(sl)))}</b><i class="chev"></i></button>
+    <button class="part-h" data-part="${sl}"><span>${esc(label(sl))}${slotInfo(sl).untested ? ' <em class="dim" title="Not in this car\'s own mod list. Written as a word only; not tested in game.">untested</em>' : ''}</span><b>${esc(nameOf(sl, cur(sl)))}</b><i class="chev"></i></button>
     ${open ? `<div class="part-b">${picker(sl)}</div>` : ''}</div>`;
 };
 const sectionsHtml = (list, empty) => list.map(([title, slots]) => {
@@ -472,7 +482,7 @@ const sectionsHtml = (list, empty) => list.map(([title, slots]) => {
   return here.length ? `<section class="axle"><h4>${title}</h4>${here.map(partRow).join('')}</section>` : '';
 }).join('') || `<p class="empty">${empty}</p>`;
 const bodyHtml = () => sectionsHtml(BODY, 'No body parts on this car') + (() => {
-  const more = Object.keys(M.cat.slots).filter(sl => !SHOWN.has(sl) && !/^(rims|rim\d_|panel_|tyres|wheel_|size_rear|paint|respray|vb_|ride_height)/.test(sl)
+  const more = Object.keys(M.cat.slots).filter(sl => !SHOWN.has(sl) && !/^(rims|rim\d_|panel_|tyres|wheel_|size_rear|paint|respray|vb_|ride_height|rs_)/.test(sl)
     && !/^Hidden slot/.test(slotInfo(sl).label) && opts(sl).length);
   return more.length ? `<section class="axle"><h4>More</h4>${more.map(partRow).join('')}</section>` : '';
 })();
@@ -486,7 +496,7 @@ const REPL = {'Replacement A': 'panel_colour_a', 'Replacement B': 'panel_colour_
 const isV = sl => sl.startsWith('v:');
 const has = sl => !!slotInfo(sl);
 function partsOf() {
-  const rs = Object.keys(M.cat.slots).filter(sl => sl.startsWith('rs_') && (cur(sl) != null || base(sl) != null));
+  const rs = Object.keys(M.cat.slots).filter(sl => sl.startsWith('rs_') && (cur(sl) != null || base(sl) != null || opts(sl).some(p => p != null)));
   const first = RS_FIRST.filter(sl => rs.includes(sl)), rest = rs.filter(sl => !RS_FIRST.includes(sl)).sort((a, b) => partLabel(a).localeCompare(partLabel(b)));
   const shop = FINISH_ORDER.filter(sl => has(sl) && opts(sl).length > 1);
   const sides = Object.keys(SIDES).filter(v => has(SIDES[v][0]) && (sideOpt(v, 'A') !== undefined || sideOpt(v, 'B') !== undefined));
@@ -733,7 +743,13 @@ root.addEventListener('click', e => {
   if (t.dataset.part) { M.open = M.open === t.dataset.part ? null : t.dataset.part; render(); return; }
   if (t.dataset.group) { M.group[t.dataset.sl] = t.dataset.group; M.q[t.dataset.sl] = ''; if (/^rims/.test(t.dataset.sl)) M.kbd = t.dataset.sl; render(); return; }
   if (t.dataset.set) { if (/^rims/.test(t.dataset.set)) M.kbd = t.dataset.set; stage(t.dataset.set, t.dataset.v || null); }
-  if (t.dataset.stType) { M.susp = t.dataset.stType; fitRide(); setStance(stanceNow()); }
+  if (t.dataset.stType) {
+    // Owner, 19 Dec 2026: a tier switch starts from the setpoint of the last work order (or the save), never from blended edits.
+    for (const sl of FIT.ride.slots) delete M.draft[sl];
+    M.susp = t.dataset.stType; M.liftPref = null; M.split.lift = M.susp === 'cups'; M.split.ride = false;
+    const x = rideNow(cur); if (x.f !== x.r) M.split.ride = true;
+    if (RIDE.tierOf(x) !== M.susp) fitRide();
+    setStance(stanceNow()); }
   if ('stAir' in t.dataset) { airToggle(); return; }
   if (t.dataset.liftStep) { liftStep(t.dataset.ax, +t.dataset.liftStep); return; }
   if ('liftLink' in t.dataset) { if (liftLinked()) M.split.lift = true; else { const L = liftList('both'), [lf] = liftPair(); M.split.lift = false; if (L.length) setLift('both', L.includes(lf) ? lf : L[0]); } render(); return; }
@@ -758,7 +774,9 @@ root.addEventListener('input', e => {
   const fd = e.target.closest('[data-fit]');
   if (fd) { M.kbd = `fit:${fd.dataset.fit}:${fd.dataset.ax}`; root.querySelectorAll('.slide.kbd').forEach(x => x.classList.remove('kbd')); fd.closest('.slide')?.classList.add('kbd'); legend();
     const k = fd.dataset.fit, ax = fd.dataset.ax, [all, f, r] = FIT[k].slots, list = fitList(k, ax === 'both' ? all : ax === 'f' ? f : r), x = list[+fd.value];
-    setFit(k, ax, x.v); document.getElementById(`fit-${k}-${ax}`).textContent = fitText(k, x, ax); setStance(stanceNow(), false); return; }
+    setFit(k, ax, x.v); document.getElementById(`fit-${k}-${ax}`).textContent = fitText(k, x, ax);
+    const lb = k === 'ride' && document.getElementById('lift-box'); if (lb) lb.outerHTML = liftHtml();
+    setStance(stanceNow(), false); return; }
   const f = e.target.closest('[data-find]'); if (!f) return;
   M.q[f.dataset.find] = f.value; render();
   const again = root.querySelector(`[data-find="${f.dataset.find}"]`); again.focus(); again.setSelectionRange(f.value.length, f.value.length);
@@ -780,7 +798,7 @@ const TABS = ['wheels', 'stance', 'respray', 'body', 'vinyl'];
 window.addEventListener('keydown', e => {
   if (!M.car || !M.cat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.('input:not([type=range]), textarea, select') || document.querySelector('.ask, .dlg:not([hidden]), .wo:not([hidden])')) return;
-  if (/^[aA]$/.test(e.key) && M.tab === 'stance' && suspNow() === 'air' && !e.target.closest?.('input:not([type=range])')) { airToggle(); return; }
+  if (/^[aA]$/.test(e.key) && M.tab === 'stance' && airy() && !e.target.closest?.('input:not([type=range])')) { airToggle(); return; }
   if (/^[1-5]$/.test(e.key) && !e.target.closest?.('input')) { M.tab = TABS[+e.key - 1]; M.open = null; render(); legend(); return; }
   if (M.tab === 'wheels' && /^(x|X)$/.test(e.key) && !e.target.closest?.('input')) { M.axle = AXLES[(AXLES.indexOf(axleNow()) + 1) % 3]; render(); return; }
   if (M.tab === 'wheels' && /^Arrow/.test(e.key) && !e.target.closest?.('input')) {
@@ -801,7 +819,7 @@ function legend() {
   const row = (keys, what, on) => `<div class="kl-row${on ? ' on' : ''}"><span class="kl-keys">${keys.map(k => `<kbd>${k}</kbd>`).join('')}</span><span>${what}</span></div>`;
   const tab = {
     wheels: `<h5>Wheels</h5>${row(['←', '→'], 'Browse wheels', wheel)}${row(['↑', '↓'], 'Sizing', wheel)}${row(['X'], 'Wheel group', wheel)}`,
-    stance: `<h5>Stance</h5>${fit ? '' : '<p>Click a slider first</p>'}${row(['←', '→'], 'One step', fit)}${row(['↑', '↓'], 'One step', fit)}${row(['−', '+'], 'Buttons beside each slider', true)}${suspNow() === 'air' ? row(['A'], 'Air up / air out', true) : ''}`}[M.tab] || '';
+    stance: `<h5>Stance</h5>${fit ? '' : '<p>Click a slider first</p>'}${row(['←', '→'], 'One step', fit)}${row(['↑', '↓'], 'One step', fit)}${row(['−', '+'], 'Buttons beside each slider', true)}${airy() ? row(['A'], 'Air up / air out', true) : ''}`}[M.tab] || '';
   el.innerHTML = `${tab}<h5>Anywhere</h5>${row(['1', '–', '5'], 'Switch tab', true)}${row(['Esc'], 'Back to the garage', true)}${row(['Drag'], 'Turn the car', true)}${row(['Scroll'], 'Zoom', true)}`;
 }
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && M.car && !document.querySelector('.overlay:not([hidden]), .wo:not([hidden])')) root.querySelector('[data-m=back]')?.click(); });

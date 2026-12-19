@@ -70,7 +70,7 @@ note.className = 'sticky'; note.hidden = true; note.type = 'button';
 document.body.append(el, note);
 
 const cars = () => { const o = D.orders(); return (D.S.garage?.vehicles || []).filter(v => (o[v.guid] && Object.keys(o[v.guid]).some(k => k !== '_stance')) || W.held[v.guid]); };
-const was = (v, sl) => { const s = D.sent(v.guid); return sl in s ? s[sl] : v.mods?.slots?.[sl]?.part ?? null; };
+const was = (v, sl) => { const s = D.sent(v.guid), m = v.mods?.slots?.[sl]; return sl in s ? s[sl] : m?.parts || (m?.part ?? null); };
 const roNo = v => String(parseInt((v.guid || '').replace(/[^0-9a-f]/gi, '').slice(-6) || '0', 16) % 100000).padStart(5, '0');
 const today = () => new Date().toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
 

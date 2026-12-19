@@ -507,6 +507,70 @@ def log(msg):
     with LOCK:
         JOB['log'].append({'t': round(time.time(), 1), 'm': scrub(msg)[:300]})
         del JOB['log'][:-200]
+    slog('job', msg)
+
+
+# LOCAL (DB Stance Lab, 19 Dec 2026): a troubleshooting log from the moment the engine starts, so a user can send it.
+# Paths and console folders are scrubbed; the last 10 runs are kept in <data>/logs.
+SUPPORT = {'path': None, 'lock': threading.Lock()}
+
+
+def support_open():
+    import platform as _pf
+    try:
+        d = DATA / 'logs'
+        d.mkdir(parents=True, exist_ok=True)
+        for f in sorted(d.glob('stance-lab-*.log'))[:-9]:
+            f.unlink()
+        p = d / time.strftime('stance-lab-%Y%m%d-%H%M%S.log')
+        p.write_text('DB Stance Lab %s (engine %s) | %s | Python %s | started %s\n' % (
+            VERSION, ENGINE_VERSION, _pf.platform(), sys.version.split()[0], time.strftime('%Y-%m-%d %H:%M:%S %z')), 'utf-8')
+        SUPPORT['path'] = p
+    except OSError:
+        SUPPORT['path'] = None
+
+
+def slog(kind, msg):
+    p = SUPPORT['path']
+    text = scrub(msg).rstrip()
+    if p is None or not text:
+        return
+    with SUPPORT['lock']:
+        try:
+            with open(p, 'a', encoding='utf-8') as f:
+                f.write('%s [%s] %s\n' % (time.strftime('%H:%M:%S'), kind, text[:4000]))
+        except OSError:
+            pass
+
+
+class _Tee:
+    def __init__(self, base, kind):
+        self.base, self.kind, self.buf = base, kind, ''
+
+    def write(self, s):
+        n = self.base.write(s)
+        self.buf += s
+        while '\n' in self.buf:
+            line, self.buf = self.buf.split('\n', 1)
+            slog(self.kind, line)
+        return n
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+
+def support_text():
+    p = SUPPORT['path']
+    head = []
+    with LOCK:
+        st = {'job': {k: JOB.get(k) for k in ('kind', 'status', 'stage', 'error')}, 'paired': STATE.get('paired'),
+              'session': bool(STATE.get('session')), 'localEdit': bool(STATE.get('localEdit'))}
+    head.append('state now: %s' % scrub(json.dumps(st, default=str)))
+    try:
+        body = p.read_text('utf-8', 'replace') if p else '(no log file this run)\n'
+    except OSError as e:
+        body = '(log unreadable: %s)\n' % e
+    return body + '\n'.join(head) + '\n'
 
 
 def key_line(msg):
@@ -529,6 +593,7 @@ def log_traceback(e):
     with LOCK:
         JOB['log'].append({'t': round(time.time(), 1), 'm': text})
         del JOB['log'][:-200]
+    slog('crash', text)
 
 
 LIMITS_FILE = 'garlic-limits.json'
@@ -786,6 +851,7 @@ def start_job(kind, fn):
         JOB.pop('worker', None)
         CANCEL.clear()
     t0 = time.monotonic()
+    slog('job', 'start %s' % kind)
 
     def clock_first(code, detail):
         keep = code in CLOCK_KEEPS or code.startswith('save_')
@@ -4855,6 +4921,9 @@ class H(BaseHTTPRequestHandler):
             return self._xbox('GET', url)
         if path.startswith('/api/local-enc/'):
             return self._enc('GET', url)
+        if path == '/api/local-support-log':
+            return self._send(200, raw=support_text().encode('utf-8'), ctype='text/plain; charset=utf-8',
+                              headers={'Content-Disposition': content_disposition(time.strftime('stance-lab-log-%Y%m%d-%H%M.txt'))})
         if path == '/api/local-history':
             with LOCK:
                 history = snapshot_history()
@@ -5189,10 +5258,13 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {'job': start_job('upload', lambda: job_upload(to, ipv4, global_ipv6, overwrite))})
             self._send(404, {'error': 'not_found'})
         except Fail as e:
+            slog('api', 'POST %s -> %s %s' % (urlsplit(self.path).path, e.code, e.detail))
             self._send(409, {'error': e.code, 'detail': str(e.detail)})
         except (KeyError, ValueError) as e:
+            slog('api', 'POST %s -> bad_request %r' % (urlsplit(self.path).path, e))
             self._send(400, {'error': 'bad_request', 'detail': repr(e)})
         except Exception as e:
+            slog('api', 'POST %s -> internal\n%s' % (urlsplit(self.path).path, traceback.format_exc()))
             self._send(500, {'error': 'internal', 'detail': repr(e)})
 
 
@@ -5256,6 +5328,8 @@ def main():
             open_browser(url)
         return
     DATA.mkdir(parents=True, exist_ok=True)
+    support_open()
+    sys.stdout, sys.stderr = _Tee(sys.stdout, 'out'), _Tee(sys.stderr, 'err')
     load_signin()
     keep_limits()
     srv = ThreadingHTTPServer((BIND, PORT), H)
