@@ -73,18 +73,24 @@ through the same lens. Ride height, wheel offset and tyre rules are tuned there 
 - **Report a problem** opens a new GitHub issue with the app version filled in.
 - **Wheel pictures** are made once at the first start and kept in the browser.
 
-## Install and run
+### Send your edits to the game
+1. **Modify** a car, make your changes, then **Confirm to work order**. A note shows how many work orders are pending.
 
-1. From the [Releases](https://github.com/DontBreakk/DB-Stance-Lab/releases) page, download
-   `DB-Stance-Lab-V1.0.1-Windows.zip` and unzip it anywhere.
-2. Double-click **Start DB Stance Lab.bat**. The app opens at http://127.0.0.1:7300. Keep its window open while you use
-   it; close it to quit.
-3. The first time, the terminal asks for the car models (`models.zip`, about 0.7 GB, required): **Download** gets it
-   from the release, or put a copy next to **Start DB Stance Lab.bat** and choose **Check again**.
+   ![Work orders pending](docs/screenshots/work-order-pending.png)
 
-Nothing to install: Python comes with it (the official build, signed by the Python Software Foundation). No unsigned
-programs. Everything that is yours (sign-in, paired PS5, downloaded saves, opened files, calibration photos) is kept in
-`Saves\`. Copy that folder to keep it.
+2. Click the note to open the work order. Check each line, and cross out with **X** anything you don't want.
+3. **Sign here.** With more than one car, each work order is signed in turn; the last signature sends them all.
+
+   ![Work order](docs/screenshots/work-order.png)
+
+4. Keep the PS5 on Settings > System > Data Transfer. When the work order asks, press the PS5's power button once,
+   briefly. That starts the transfer.
+5. Wait for **Sent to the PS5** and the **APPROVED** stamp. Keep Stance Lab and the PS5 on until then.
+6. On the PS5, then delete your save data and enter the 'Transfer Data' section of your System Settings.
+7. When complete, open the game as normal. Your edited save will be replacing your original.
+
+For an opened file (Xbox, PC or a decrypted PS5 save), signing saves the file instead: send it with **Send to Xbox** or
+**Export** from the Save chip.
 
 ### First PS5 run
 1. **Sign in** to GarlicSaves (the terminal shows a code to enter on their page).
