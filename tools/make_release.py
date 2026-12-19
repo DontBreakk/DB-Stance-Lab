@@ -6,15 +6,21 @@
                                        (unzip into the same folder as the app)
   models.zip is shipped on its own.
 
-usage: make_release.py [embeddable-python.zip]   (default tools/cache/python-3.12.10-embed-amd64.zip)
+usage: make_release.py [--version X.Y.Z] [embeddable-python.zip]   (default tools/cache/python-3.12.10-embed-amd64.zip)
+
+Without --version it asks for the version (Enter keeps the current one). A new version is written into the source
+first: engine/app.py VERSION, the terminal title in ui/index.html and the V<ver> mentions in README.md.
+ENGINE_VERSION is not touched.
 """
 import os, re, shutil, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-VERSION = re.search(r"^VERSION = '([^']+)'", (ROOT / 'engine' / 'app.py').read_text('utf-8'), re.M).group(1)
+APP_PY = ROOT / 'engine' / 'app.py'
+VER_RE = re.compile(r"^VERSION = '([^']+)'", re.M)
+VERSION = VER_RE.search(APP_PY.read_text('utf-8')).group(1)
 NAME = 'DB-Stance-Lab-V%s' % VERSION
-PYZIP = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / 'tools' / 'cache' / 'python-3.12.10-embed-amd64.zip'
+PYZIP = ROOT / 'tools' / 'cache' / 'python-3.12.10-embed-amd64.zip'
 SITE = ROOT / '.venv' / 'Lib' / 'site-packages'
 PKGS = ('cryptography', 'cffi', 'pycparser', 'psutil', '_cffi_backend')
 SKIP = {'__pycache__', 'node_modules', '.git'}
@@ -119,7 +125,53 @@ Models keep exact positions and UVs, the game's paint-zone colours, every part a
 '''
 
 
+def _edit(path, old, new, count_min=1):
+    t = path.read_text('utf-8')
+    n = t.count(old)
+    if n < count_min:
+        raise SystemExit('%s: "%s" not found, nothing changed there' % (path.relative_to(ROOT), old))
+    path.write_bytes(t.replace(old, new).encode('utf-8'))
+    return n
+
+
+def set_version(new):
+    """Write the new version into the source. Checks every file first, so a miss changes nothing."""
+    old = VERSION
+    app = APP_PY.read_text('utf-8')
+    html = (ROOT / 'ui' / 'index.html').read_text('utf-8')
+    if 'DB TERMINAL V%s' % old not in html:
+        raise SystemExit('ui/index.html: "DB TERMINAL V%s" not found, nothing changed' % old)
+    APP_PY.write_bytes(VER_RE.sub("VERSION = '%s'" % new, app, count=1).encode('utf-8'))
+    _edit(ROOT / 'ui' / 'index.html', 'DB TERMINAL V%s' % old, 'DB TERMINAL V%s' % new)
+    n = _edit(ROOT / 'README.md', 'V%s' % old, 'V%s' % new, 0)
+    print('Version %s -> %s (engine/app.py, ui/index.html, README.md x%d)' % (old, new, n))
+
+
+def ask_version(given):
+    v = given
+    if v is None:
+        if not sys.stdin.isatty():
+            return VERSION
+        v = input('Version to build (now %s, Enter keeps it): ' % VERSION).strip()
+    v = v.lstrip('vV') or VERSION
+    if not re.fullmatch(r'\d+\.\d+\.\d+', v):
+        raise SystemExit('Use a version like 1.1.0, not "%s"' % v)
+    return v
+
+
 if __name__ == '__main__':
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--version')
+    ap.add_argument('pyzip', nargs='?')
+    a = ap.parse_args()
+    if a.pyzip:
+        PYZIP = Path(a.pyzip)
+    v = ask_version(a.version)
+    if v != VERSION:
+        set_version(v)
+        VERSION, NAME = v, 'DB-Stance-Lab-V%s' % v
+    print('Building V%s' % VERSION)
     dist = ROOT / 'dist'
     dist.mkdir(exist_ok=True)
     a, d = dist / (NAME + '-Windows.zip'), dist / (NAME + '-DevTools.zip')

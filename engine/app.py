@@ -42,7 +42,7 @@ elif os.name == 'nt':
     GT_DIR = Path(os.environ.get('APPDATA', '')) / 'garlic-transfer'
 else:
     GT_DIR = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'garlic-transfer'
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 ENGINE_VERSION = '1.56.0'
 PORT = int(os.environ.get('STANCELAB_PORT', '7300'))
 BIND = os.environ.get('STANCELAB_HOST', '127.0.0.1')
