@@ -20,7 +20,7 @@ export function optionsOf(name, list) {
 const cm = v => `${v > 0 ? '+' : '−'}${Math.abs(v)} cm`;
 export function describe(x) {
   const h = x.f === x.r ? cm(x.f) : `front ${cm(x.f)} / rear ${cm(x.r)}`;
-  const t = x.lf && x.lr ? 'Air' : 'Air cups';
+  const t = x.lf && x.lr ? 'Air Lift' : 'Air cups';
   if (x.air && x.lf !== x.lr) { const ax = l => l ? `+${l} cm` : 'static'; return `${t}, ${h} parked, lift front ${ax(x.lf)} / rear ${ax(x.lr)}`; }
   return x.air ? `${t}, ${h} parked, lift +${x.lift} cm` : x.f || x.r ? `Static, ${h}` : 'Stock height';
 }
@@ -29,8 +29,9 @@ export function describe(x) {
 // Three tiers (owner, 19 Dec 2026):
 //   static - no air words.
 //   air    - both ends on air (lift +1 minimum each); whole-car and end air lifts stack (up to +15).
-//   cups   - air cups (owner, 19 Dec 2026): static height range (-8..+60) with an air lift on ONE pair (front or rear),
-//            never both pairs at once.
+//   cups   - air cups (owner, 19 Dec 2026): a static pair keeps the static floor (-8..+60); a lifted pair goes as low as
+//            air allows. A lift never moves the parked height: only lifts that fit at the current heights are offered,
+//            and the ride list is the heights that fit the current lifts (the other pair held).
 export let MODE = 'static';
 let X = false, Z = false;  // X: whole-car + end air lifts stack; Z: an end may stay static
 export function setMode(m) {
@@ -69,9 +70,8 @@ const okA = (wa, a, lift) => X || (lift ? wa + a === 1 : !a);
 function find(o, hf, hr, lf, lr) {
   if (hf < LOW || hf > TOP || hr < LOW || hr > TOP || lf < 0 || lr < 0) return null;
   if (!Z && (!lf !== !lr)) return null;
-  if (Z && lf && lr) return null;
   const S = build(o), k = [MODE, hf, hr, lf, lr].join();
-  if (Z && Math.min(hf, hr) < staticLow(o)) return null;
+  if (Z && (hf < staticLow(o) - lf || hr < staticLow(o) - lr)) return null;  // cups: static floor, a lifted pair drops by its lift more
   if (S.q.has(k)) return S.q.get(k);
   let best = null;
   for (const w of S.A.all) {
@@ -116,7 +116,7 @@ export function airWords(o, hf, hr, lf, lr) {
 export function airHeights(o, ax, hOther) {
   const S = build(o), k = ['H', MODE, ax, hOther].join(); if (S.q.has(k)) return S.q.get(k);
   const good = (w, f, r) => { const lf = w.l + f.l, lr = w.l + r.l;
-    return (lf || lr) && lf <= LMAX && lr <= LMAX && (Z ? !(lf && lr) : (lf && lr)) && (X || !(w.a && lf !== lr)) && okA(w.a, f.a, lf) && okA(w.a, r.a, lr); };
+    return (lf || lr) && lf <= LMAX && lr <= LMAX && (Z || (lf && lr)) && (X || !(w.a && lf !== lr)) && okA(w.a, f.a, lf) && okA(w.a, r.a, lr); };
   const byV = slot => slot.byV || (slot.byV = slot.all.reduce((m, c) => ((m.get(c.v) || m.set(c.v, []).get(c.v)).push(c), m), new Map()));
   const set = new Set(), mine = ax === 'r' ? S.R : S.F, other = ax === 'r' ? S.F : S.R;
   for (const w of S.A.all) {
@@ -134,7 +134,8 @@ export function airHeights(o, ax, hOther) {
 const pairOf = (ax, L, b) => ax === 'f' ? [L, b] : [b, L];
 export function pairFor(o, ax, hf, hr, L, lOther) {
   if (ok(o, hf, hr, ...pairOf(ax, L, lOther))) return pairOf(ax, L, lOther);
-  if (!X || Z) return null;  // air cups: one pair's lift never moves the other's
+  if (Z) return null;  // cups: each pair on its own, at these parked heights (Rear matches front lifts both)
+  if (!X) return null;
   let best = null; for (const b of airLifts(o)) if (ok(o, hf, hr, ...pairOf(ax, L, b)) && (best == null || Math.abs(b - lOther) < Math.abs(best - lOther))) best = b;
   return best == null ? null : pairOf(ax, L, best);
 }
@@ -166,13 +167,27 @@ export function nearHeights(o, hf, hr, lf, lr) {
 // Lift pairs that work at some height; an end's lifts that go with the other end's lift (air cups lists).
 function liftPairs(o) {
   const S = build(o), k = 'P' + MODE; if (S.q.has(k)) return S.q.get(k);
-  const P = new Set(), ls = slot => [...new Map(slot.all.map(c => [c.l + '|' + c.a, c])).values()];
+  // Air cups: a static pair keeps the static floor (-8), a lifted pair goes as low as air allows.
+  const P = new Set(), lo = Z ? staticLow(o) : LOW, fit = (h, l) => h >= (Z ? lo - l : LOW) && h <= TOP;
+  const ls = slot => Z ? slot.all : [...new Map(slot.all.map(c => [c.l + '|' + c.a, c])).values()];
   for (const w of ls(S.A)) for (const f of ls(S.F)) for (const r of ls(S.R)) {
     const lf = w.l + f.l, lr = w.l + r.l;
-    if (lf > LMAX || lr > LMAX || !(lf || lr) || (!Z && !(lf && lr)) || (Z && lf && lr) || (!X && w.a && lf !== lr) || !okA(w.a, f.a, lf) || !okA(w.a, r.a, lr)) continue;
+    if (Z && !(fit(w.v + f.v, lf) && fit(w.v + r.v, lr))) continue;
+    if (lf > LMAX || lr > LMAX || !(lf || lr) || (!Z && !(lf && lr)) || (!X && w.a && lf !== lr) || !okA(w.a, f.a, lf) || !okA(w.a, r.a, lr)) continue;
     P.add(lf + '|' + lr);
   }
   if (Z) P.add('0|0');  // air cups: both pairs static is a setting too
   S.q.set(k, P); return P;
 }
-export const liftsWith = (o, ax, lOther) => airLifts(o).filter(L => liftPairs(o).has(ax === 'f' ? L + '|' + lOther : lOther + '|' + L));
+export const liftsWith = (o, ax, lOther) => airLifts(o).filter(L => liftPairs(o).has(ax === 'f' ? L + '|' + lOther : lOther + '|' + L) || (L && liftPairs(o).has(L + '|' + L)));
+
+// Parked heights for one end (the other held) or both, with these lifts kept (air cups ride list).
+export function heightsAt(o, ax, hf, hr, lf, lr) {
+  const S = build(o), k = ['HA', MODE, ax, ax === 'f' ? hr : ax === 'r' ? hf : '', lf, lr].join(); if (S.q.has(k)) return S.q.get(k);
+  const out = []; for (let h = LOW; h <= TOP; h++) if (ok(o, ax === 'r' ? hf : h, ax === 'f' ? hr : h, lf, lr)) out.push(h);
+  S.q.set(k, out); return out;
+}
+// Air cups: lifts one pair can take on its own (the other pair's height and lift held), at some height of its own.
+export const liftsFor = (o, ax, hf, hr, lOther) => airLifts(o).filter(L => heightsAt(o, ax, hf, hr, ...pairOf(ax, L, lOther)).length);
+// Air cups: lowest parked height (static floor plus the biggest lift's extra drop).
+export const cupsLow = o => { const S = build(o); return S.cl ??= Math.min(staticLow(o), ...airLifts(o).map(L => heightsAt(o, 'both', 0, 0, L, L)[0] ?? Infinity)); };

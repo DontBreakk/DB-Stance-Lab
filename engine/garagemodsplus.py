@@ -2,6 +2,7 @@
 import functools
 
 import garageconfigs as _gc
+import garagelights as _gl
 import garagewheels as _gw
 import garagemods as _gm
 from garagemods import ITEM, ITEMS, LOOSE, LOOSE_SLOT, NAME, NAMES, GROUP, GROUPS, LISTS, MODS, SHARED, words  # noqa: F401
@@ -27,16 +28,38 @@ EXTRA_LABELS = {}
 for _rows in EXTRA_ROWS.values():
     for _k, _lab, _o, _s, _n in _rows:
         EXTRA_LABELS.setdefault(_k, _lab)
+# LOCAL (DB Stance Lab, 19 Dec 2026): indicator tints, slots indicator_tint_front/rear (joaat d0fabda3/d3e631b2, the
+# game's "Indicator Light Tint Color", 14 shared words each, in 173 cars' tuning lists). Written as a word only (no shop
+# row); tested in game on the Feroci (owner, 19 Dec 2026): the indicators tint.
+_IND_NAMES = ('Clear', 'Smoked 2%', 'Smoked 10%', 'Smoked 20%', 'Smoked 29%', 'Smoked 37%', 'Blue', 'White', 'Green', 'Yellow',
+              'Orange', 'Red', 'Pink', 'Purple')
+IND = {
+    'indicator_tint_front': ('Front indicator tint', (0x606434c7, 0x8e58abd0, 0x7231f5b3, 0x4da807bc, 0x7023e483, 0x8e3122cd, 0x6b67bfce,
+                                                      0x9be0fd10, 0x587d2bd8, 0x8e3a7586, 0xfd418471, 0xa541695b, 0x619d791b, 0x6ca41845)),
+    'indicator_tint_rear': ('Rear indicator tint', (0x6ddd22dd, 0x6f0c1df1, 0x5bac716a, 0x68260ba5, 0xabef5466, 0xd191a1ee, 0x9eb4c60d,
+                                                    0x59803541, 0x4d64a41c, 0x9ece0de0, 0xad04da35, 0xc3b5e57d, 0x990dafd3, 0x0efa82fc)),
+}
+for _k, (_lab, _ws) in IND.items():
+    EXTRA_LABELS[_k] = _lab
+_GM_LABELS = dict(_gm.SLOTS)
+LIGHT_KEYS = tuple(k for k, *_ in _gl.LIGHTS)
+for _k, _lab, _cid, _ws in _gl.LIGHTS:
+    if _k not in _GM_LABELS and (EXTRA_LABELS.get(_k) or 'Hidden slot').startswith('Hidden slot'):
+        EXTRA_LABELS[_k] = _lab
 EXTRA_KEYS = frozenset(EXTRA_LABELS)
 SLOTS = tuple(_gm.SLOTS) + tuple(sorted(EXTRA_LABELS.items(), key=lambda kv: (kv[0].startswith('x_'), kv[1])))
 LABELS = dict(SLOTS)
 NEW = tuple(_gm.NEW) + tuple(sorted(EXTRA_KEYS))
-NOT_3D = tuple(getattr(_gm, 'NOT_3D', ())) + (TINT_SLOT,)
+NOT_3D = tuple(getattr(_gm, 'NOT_3D', ())) + (TINT_SLOT,) + tuple(IND) + tuple(k for k in LIGHT_KEYS if k.startswith('x_'))
 HIDDEN_NOTE = ('Hidden parts: slots the game\'s own configurations use that its mod shop never sells (rear wheels, seats, '
                'interior, light bars, plates, stickers...). Written as the game writes a configuration\'s part, with no '
                'shop row. Experimental, not tested on a PS5: keep a backup of your save.')
 NAME = dict(NAME)
 NAME.update(_gc.TINT_NAMES)
+for _lab, _ws in IND.values():
+    NAME.update(zip(_ws, _IND_NAMES))
+for _k, _lab, _cid, _ws in _gl.LIGHTS:
+    NAME.update({w: n for w, n, _c in _ws if w not in NAME})
 NAME.update({w: n for w, n in _gc.PART_NAMES.items() if w not in NAME})
 
 
@@ -255,7 +278,7 @@ for _w, (_car, _lab) in _oem.OEM.items():
     NAME.setdefault(_w, _lab or 'Stock rims (%s)' % _car)
 import garageextrarims as _xr
 for _w, _n, _f in _xr.EXTRA:
-    NAME.setdefault(_w, _n)
+    NAME[_w] = _n if _f == 'quad' else NAME.get(_w, _n)
     GROUP.setdefault(_w, _f)
 for _i in range(1, 15):
     NAME[J('rim_truck_%03d' % _i)] = 'Truck %02d' % _i
@@ -321,6 +344,13 @@ def _slots(mh):
         for k, ws in (('light_tint_front', FRONT_TINTS), (TINT_SLOT, tuple(_gc.TINT_REAR))):
             if k not in out and ws:
                 out[k] = {'options': ws, 'stock': (), 'nullable': True}
+        for k, (_lab, ws) in IND.items():
+            out[k] = {'options': ws, 'stock': (), 'nullable': True}
+        used = {w for v in out.values() for w in v['options']}
+        for k, _lab, _cid, ws in _gl.LIGHTS:
+            own = tuple(w for w, _n, _c in ws if w not in used)
+            if k not in out and own:
+                out[k] = {'options': own, 'stock': (), 'nullable': True}
     return out
 
 
@@ -334,6 +364,16 @@ FRONT_TINTS = tuple(sorted({w for mh in MODS for w in _gm.slots(mh).get('light_t
 def tint_added(mh, slot):
     return slot in ('light_tint_front', TINT_SLOT) and slot not in _gm.slots(mh) and \
         not (slot == TINT_SLOT and mh in _gc.TINT_MODELS)
+
+
+def light_added(mh, slot):
+    """An experimental light slot this car's own lists do not have (garagelights)."""
+    return slot in LIGHT_KEYS and slot not in _gm.slots(mh) and all(k != slot for k, *_ in EXTRA_ROWS.get(mh, ()))
+
+
+def word_only(mh, slot):
+    """Written as a word with no shop row: tints the game's list lacks for this car, indicator tints, experimental lights."""
+    return slot in IND or tint_added(mh, slot) or light_added(mh, slot)
 
 
 def slots(mh):

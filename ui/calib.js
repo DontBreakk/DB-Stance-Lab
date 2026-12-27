@@ -28,13 +28,18 @@ export const calChanged = () => Object.keys(CAL_DEF).some(k => CAL[k] !== CAL_DE
 const DEVKEY = 'dbsl.dev';
 let DEVTOOLS = false;
 export const devMode = () => { try { return DEVTOOLS && localStorage.getItem(DEVKEY) === '1'; } catch { return false; } };
+// Experimental hashes (owner, 20 Dec 2026): untested word-only options (Experimental lights) stay hidden unless a
+// developer turns them on here. Without the devtools folder they are always hidden.
+const EXPKEY = 'dbsl.exphash';
+export const expHash = () => { try { return DEVTOOLS && localStorage.getItem(EXPKEY) === '1'; } catch { return false; } };
+function setExp(on) { try { on ? localStorage.setItem(EXPKEY, '1') : localStorage.removeItem(EXPKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-exphash', {detail: on})); }
 function setDev(on) { try { on ? localStorage.setItem(DEVKEY, '1') : localStorage.removeItem(DEVKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: on})); }
 (function devInit() {
   const chip = document.getElementById('chip-settings'), brand = document.querySelector('.top .brand');
   if (!chip || !brand) return;
   const show = () => { chip.hidden = false; };
   fetch('/api/project', {cache: 'no-store'}).then(r => r.json()).then(j => { DEVTOOLS = !!j.devtools; if (!DEVTOOLS) return;
-    show(); if (devMode()) window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: true})); }).catch(() => {});
+    show(); if (expHash()) window.dispatchEvent(new CustomEvent('dbsl-exphash', {detail: true})); if (devMode()) window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: true})); }).catch(() => {});
   let clicks = [];
   brand.addEventListener('click', () => { if (!DEVTOOLS) return; const now = Date.now(); clicks = clicks.filter(t => now - t < 10000); clicks.push(now); if (clicks.length >= 3) { clicks = []; show(); chip.click(); } });
   let pop = null;
@@ -44,10 +49,12 @@ function setDev(on) { try { on ? localStorage.setItem(DEVKEY, '1') : localStorag
     if (pop) { close(); return; }
     pop = document.createElement('div'); pop.className = 'set-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Settings');
     pop.innerHTML = `<h4>Settings</h4><label class="set-row"><span><b>Developer mode</b><small>Shows Calibrate visuals in Modify, to tune how the 3D view draws every car</small></span><input type="checkbox" data-dev${devMode() ? ' checked' : ''}></label>
+      <label class="set-row"><span><b>Experimental hashes</b><small>Shows the untested Experimental lights section in Modify &gt; Body</small></span><input type="checkbox" data-exp${expHash() ? ' checked' : ''}></label>
       <p class="set-about">DB Stance Lab ${window.DBSL?.S?.st?.version ? 'V' + window.DBSL.S.st.version : ''}.</p>`;
     const r = chip.getBoundingClientRect(); pop.style.top = r.bottom + 8 + 'px'; pop.style.right = Math.max(8, innerWidth - r.right) + 'px';
     document.body.append(pop);
     pop.querySelector('[data-dev]').addEventListener('change', e => { setDev(e.target.checked); if (!e.target.checked) { UI.open = false; saveUI(); } });
+    pop.querySelector('[data-exp]').addEventListener('change', e => setExp(e.target.checked));
     document.addEventListener('pointerdown', away, true);
   });
 })();

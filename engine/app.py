@@ -1013,7 +1013,7 @@ def run_tool(args, timeout=120):
 
 SIGNIN = {'run': 0, 'status': 'idle', 'code': None, 'link': None, 'until': None, 'error': None, 'http': None, 'detail': None,
           'stop': None}
-NEEDS_SIGNIN = ('/api/pair', '/api/download', '/api/retry-decrypt', '/api/patch', '/api/patch-many', '/api/upload', '/api/cloud-fix',
+NEEDS_SIGNIN = ('/api/pair', '/api/download', '/api/retry-decrypt', '/api/patch', '/api/patch-many', '/api/copy-slot', '/api/upload', '/api/cloud-fix',
                 '/api/decrypt-slot')
 
 
@@ -2655,6 +2655,147 @@ def mark_encrypt(sess, slot):
     path.write_text('1', 'ascii')
 
 
+def job_copy_slot(src_file, dst_file):
+    # Copy to another slot (owner, 20 Dec 2026): the save of one slot, with its edits, into another slot of the same PS5
+    # download. The copy keeps the target slot's own container (its header names that slot), so it is sent back like an
+    # edit of that slot. Experimental: not tested in game.
+    if STATE.get('localEdit'):
+        raise Fail('bad_request', 'an opened file has one slot')
+    src = slot_by_file(src_file)
+    if src and src['file'] != savedit.AUTOSAVE_FILE and dst_file == 'new':
+        stage('patching', slotFile=None)
+        dst_file = make_new_slot(src)
+    if not src or not any_slot(dst_file) or src_file == dst_file:
+        raise Fail('bad_slot')
+    if savedit.AUTOSAVE_FILE in (src['file'], dst_file):
+        raise Fail('bad_slot', 'the Autosave is not copied')
+    if not slot_by_file(dst_file):          # on the PS5 but not decrypted yet: open it first, it is the copy's container
+        stage('decrypting', slotFile=dst_file)
+        request_decrypt(dst_file)
+        until = time.time() + 600
+        while not slot_by_file(dst_file):
+            sl = any_slot(dst_file) or {}
+            if sl.get('decrypt') == 'failed':
+                e = sl.get('decryptError') or {}
+                raise Fail(e.get('code') or 'decrypt_failed', e.get('detail') or 'the target slot could not be opened')
+            if time.time() > until:
+                raise Fail('decrypt_failed', 'the target slot took too long to open')
+            time.sleep(1)
+    dst = slot_by_file(dst_file)
+    stage('patching', slotFile=dst['file'])
+    sess = Path(STATE['session'])
+    edited = sess / 'mod' / Path(src['dir']).name / src['inner']
+    data = edited.read_bytes() if src.get('modified') and edited.is_file() else (Path(src['dir']) / src['inner']).read_bytes()
+    mod = sess / 'mod' / Path(dst['dir']).name
+    if mod.exists():
+        shutil.rmtree(mod)
+    shutil.copytree(dst['dir'], mod)
+    (mod / dst['inner']).write_bytes(data)
+    dated = date_edited(mod, dst['file'])
+    label = 'Copied from %s' % ('Slot %d' % (int(src['inner'][4:]) + 1) if src['inner'].startswith('SARC') else src['file'])
+    patch_finish({'slot': dst, 'mod': mod, 'edits': {'copiedFrom': src['file']}, 'dated': dated,
+                  'plog': [{'what': 'raw', 'label': label}]})
+    log('%s copied into %s.' % (src['file'], dst['file']))
+    stage('ready_to_upload', slotFile=None, newSlot=dst['file'])
+
+
+# Copy to a new slot (owner, 20 Dec 2026): the next slot the PS5 has no save in, made from the copied slot's own folder.
+# The folder name lives in chives.json, param.sfo (SAVEDATA_DIRECTORY, fixed length) and the container header in
+# chives.dat (slot name and index); the transfer list gets the copied file's record with the new path (its size and
+# checksum are worked out again before the upload). Added slots have no original backup: added-slots.json lists them.
+ADDED_SLOTS = 'added-slots.json'
+STORY_SLOTS = 15
+
+
+def added_slots(sess):
+    try:
+        return set(json.loads((Path(sess) / ADDED_SLOTS).read_text('utf-8')))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _transfer_entry(lib, entry_id):
+    from poc.dt_layout import read_manifest_entry
+    _, entry = read_manifest_entry(lib, entry_id)
+    return entry
+
+
+def next_free_slot():
+    sess = Path(STATE['session'])
+    taken = {s['file'] for s in STATE['slots']}
+    try:
+        taken |= {r['file'] for r in _transfer_entry(sess / 'lib', STATE['entryId'])['files']}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return next((n for n in ('sdimg_SAVEDATASARC%04d' % i for i in range(STORY_SLOTS)) if n not in taken), None)
+
+
+def make_new_slot(src):
+    sess, lib = Path(STATE['session']), Path(STATE['session']) / 'lib'
+    name = next_free_slot()
+    if not name:
+        raise Fail('no_free_slot', 'all %d story slots on this PS5 hold a save' % STORY_SLOTS)
+    old, new = src['inner'], inner_name(name)
+    top = sess / 'dec' / name
+    if top.exists():
+        shutil.rmtree(top)
+    shutil.copytree(src['dir'], top)
+    (top / old).rename(top / new)
+    cj = top / 'chives.json'
+    cj.write_text(cj.read_text('utf-8').replace('SAVEDATA' + old, 'SAVEDATA' + new).replace('"' + old + '"', '"' + new + '"')
+                  .replace('/' + old + '"', '/' + new + '"'), 'utf-8')
+    sfo = top / 'sce_sys' / 'param.sfo'
+    raw = sfo.read_bytes()
+    if raw.count(('SAVEDATA' + old).encode()) != 1:
+        raise Fail('save_layout_changed', 'param.sfo does not name its folder once')
+    sfo.write_bytes(raw.replace(('SAVEDATA' + old).encode(), ('SAVEDATA' + new).encode()))
+    chives = bytearray((top / 'chives.dat').read_bytes())
+    where = encsave._slayer_asav(bytes(chives))
+    if where is None:
+        raise Fail('save_layout_changed', 'chives.dat holds no save container')
+    at = where[0]
+    chives[at:at + xboxsave.HDR] = platforms.retarget(bytes(chives[at:at + xboxsave.HDR]), new)
+    (top / 'chives.dat').write_bytes(bytes(chives))
+    # the transfer list: the copied file's record, renamed; its image is a stand-in until the encrypt replaces it
+    from poc.dt_metadata import persist_manifest_entry
+    entry = _transfer_entry(lib, STATE['entryId'])
+    row = next((r for r in entry['files'] if r['file'] == src['file']), None)
+    if row is None:
+        raise Fail('save_layout_changed', 'the copied slot is not in the transfer list')
+    path = row['path'][:-len(src['file'])] + name
+    head = bytearray.fromhex(row['header'])
+    if len(path.encode()) >= 1300 - 276:
+        raise Fail('save_layout_changed', 'path too long')
+    head[276:1300] = path.encode().ljust(1024, b'\0')
+    live = lib / 'Saves' / STATE['user']['id'] / STATE['title']
+    shutil.copyfile(live / src['file'], live / name)
+    entry['files'] = [r for r in entry['files'] if r['file'] != name] + [dict(row, file=name, path=path, header=head.hex())]
+    persist_manifest_entry(lib, int(STATE['entryId']), entry)
+    added = added_slots(sess) | {name}
+    (sess / ADDED_SLOTS).write_text(json.dumps(sorted(added)), 'utf-8')
+    slot = read_slot(name, top)
+    with LOCK:
+        STATE['slots'] = sorted(STATE['slots'] + [slot], key=lambda x: (x['file'] == savedit.AUTOSAVE_FILE, x['file']))
+    log('New slot %s made from %s (experimental).' % (name, src['file']))
+    return name
+
+
+def drop_added_slot(sess, name):
+    from poc.dt_metadata import persist_manifest_entry
+    lib = sess / 'lib'
+    entry = _transfer_entry(lib, STATE['entryId'])
+    entry['files'] = [r for r in entry['files'] if r['file'] != name]
+    persist_manifest_entry(lib, int(STATE['entryId']), entry)
+    (lib / 'Saves' / STATE['user']['id'] / STATE['title'] / name).unlink(missing_ok=True)
+    for d in (sess / 'dec' / name, sess / 'mod' / name):
+        shutil.rmtree(d, ignore_errors=True)
+    for suffix in (*SAVED_EDITS, SAVED_EDIT_DATE, ENCRYPT_PENDING, '.zip'):
+        (sess / 'mod' / (name + suffix)).unlink(missing_ok=True)
+    (sess / ADDED_SLOTS).write_text(json.dumps(sorted(added_slots(sess) - {name})), 'utf-8')
+    with LOCK:
+        STATE['slots'] = [x for x in STATE['slots'] if x['file'] != name]
+
+
 def patch_finish(ready):
     sess, slot, edits = Path(STATE['session']), ready['slot'], ready['edits']
     prepare_encrypt(ready['mod'], slot)
@@ -3286,13 +3427,17 @@ def backup_ready(sess, user, title, entry_id, polling=False, originals_only=Fals
         names = {r['file'] for r in rows}
         if not rows or len(names) != len(rows) or not all(transfer_file(n) for n in names):
             return False
+        added = added_slots(sess)
+        live_names, rows_all = names, rows
+        rows = [r for r in rows if r['file'] not in added]
+        names = names - added
         live, orig = sess / 'lib/Saves' / user / title, sess / 'orig'
         sizes_file = orig / 'sizes.json'
         sizes = json.loads(sizes_file.read_text('utf-8')) if sizes_file.is_file() else {}
         hashes = original_hashes(orig, live, rows, sizes)
         if set(hashes) != names or {p.name for p in transfer_files(orig)} != names:
             return False
-        if not originals_only and {p.name for p in transfer_files(live)} != names:
+        if not originals_only and {p.name for p in transfer_files(live)} != live_names:
             return False
         digest = poll_digest if polling else backup_digest
         for row in rows:
@@ -3301,6 +3446,11 @@ def backup_ready(sess, user, title, entry_id, polling=False, originals_only=Fals
                 return False
             if not originals_only and ((live / name).stat().st_size != int(row['size']) or digest(live / name) != row['sha256']):
                 return False
+        if not originals_only:
+            for row in rows_all:
+                if row['file'] in added and ((live / row['file']).stat().st_size != int(row['size'])
+                                             or digest(live / row['file']) != row['sha256']):
+                    return False
         return True
     except (OSError, KeyError, ValueError, TypeError, AttributeError):
         return False
@@ -3430,6 +3580,10 @@ def job_restore(slot_file=None):
     targets = [s for s in STATE['slots'] if slot_file is None or s['file'] == slot_file]
     if not targets:
         raise Fail('bad_slot')
+    added = added_slots(sess)
+    for s in [t for t in targets if t['file'] in added]:
+        drop_added_slot(sess, s['file'])
+    targets = [t for t in targets if t['file'] not in added]
     for s in targets:
         if s['modified']:
             run_tool(['poc.dt_local_saves', 'import', str(sess / 'lib'), str(STATE['entryId']), s['file'], str(sess / 'orig' / s['file'])])
@@ -5231,6 +5385,11 @@ class H(BaseHTTPRequestHandler):
                                                      for c in cars], 'experimental': True, 'tested': vehicleshare.TESTED})
                 except _fl.FeatureError as e:
                     return self._send(200, {'refused': str(e), 'detail': getattr(e, 'detail', None)})
+            if path == '/api/copy-slot':
+                if body.get('selectionId') != STATE.get('selectionId'):
+                    raise Fail('selection_changed')
+                src, dst = body.get('from'), body.get('to')
+                return self._send(200, {'job': start_job('patch', lambda: job_copy_slot(src, dst))})
             if path == '/api/patch':
                 slot = body['slot']
                 if not isinstance(slot, str) or not slot_by_file(slot):

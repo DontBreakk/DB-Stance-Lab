@@ -3,7 +3,7 @@ import * as RIDE from './ride.js';
 
 const D = window.DBSL, {esc, api} = D;
 const ROWS = 10;
-const W = {page: 0, top: 0, crossed: new Set(), held: {}, busy: false, msg: '', err: '', power: false, sig: {}};
+const W = {page: 0, top: 0, crossed: new Set(), held: {}, busy: false, msg: '', err: '', power: false, sig: {}, dest: null, pop: null, copy: ''};
 D.held = W.held;
 const shownOrder = guid => ({...D.staged(guid), ...(W.held[guid] || {})});
 function cross(id) {
@@ -14,7 +14,7 @@ function cross(id) {
   D.setStaged(guid, s); D.renderTree();
 }
 function settle(guid) { delete W.held[guid]; for (const id of [...W.crossed]) if (id.startsWith(guid + '|')) W.crossed.delete(id); }
-const STAGES = {patching: 'Writing the save…', ready_to_upload: 'Ready to send', local_saved: 'Saved', encrypting: 'Encrypting…',
+const STAGES = {patching: 'Writing the save…', decrypting: 'Opening the target slot…', ready_to_upload: 'Ready to send', local_saved: 'Saved', encrypting: 'Encrypting…',
   importing: 'Preparing…', preparing: 'Preparing…', waiting_console: 'Waiting for the PS5…', need_power: 'Press the PS5 power button once, briefly',
   transferring: 'Sending to the PS5…', waiting_receipts: 'Finishing…', uploaded: 'Sent', key_rate_wait: 'Waiting for GarlicSaves…', key_retry: 'Retrying…'};
 const TAB_ORDER = ['Garage', 'Wheels', 'Stance', 'Respray', 'Body', 'Vinyl'];
@@ -122,12 +122,106 @@ async function render() {
       <div class="f-row sign"><label>ORDERED BY<span class="hand">Dont Break</span></label></div>
       <div class="f-row sign"><label class="grow sigline">${signed ? `<button class="hand sig" data-w="unsign"${W.busy ? ' disabled' : ''} title="Take the signature off">${esc(who || 'Approved')}</button>` : `<button class="signhere" data-w="sign"${W.busy ? ' disabled' : ''}>Sign here</button>`}</label><span class="lbl">O.K.</span><label class="grow"><span class="hand">${esc(v._where || '')}</span></label><span class="lbl">CONFIRMED</span></div>
       <div class="form-no">FORM DB-27${W.err ? `<span class="err hand">${esc(W.err)}</span>` : W.msg ? `<span class="hand msg">${esc(W.msg)}</span>` : ''}</div>
-      ${W.power ? '<div class="power now"><b>Press the PS5 power button once, briefly.</b> That starts the transfer.</div>' : ''}
+      ${W.power && !W.pop ? '<div class="power now"><b>Press the PS5 power button once, briefly.</b> That starts the transfer.</div>' : ''}
       ${signed ? `<div class="stamp${W.busy ? '' : ' done'}">${W.busy ? 'IN PROGRESS' : 'APPROVED'}</div>` : ''}
     </div></div>
     <nav class="wo-nav">${list.length > 1 ? `<button data-w="prev"${W.page ? '' : ' disabled'} aria-label="Previous work order">‹</button><span>${W.page + 1} of ${list.length} · ${nSigned} signed</span><button data-w="next"${W.page < list.length - 1 ? '' : ' disabled'} aria-label="Next work order">›</button>` : ''}
-      ${W.busy ? `<button class="wo-close cancel" data-w="cancel"${W.cancelling ? ' disabled' : ''}>${W.cancelling ? 'Cancelling…' : 'Cancel'}</button>` : '<button class="wo-close" data-w="close">Close</button>'}</nav>`;
+      ${W.pop === 'ask' ? '' : W.busy ? `<button class="wo-close cancel" data-w="cancel"${W.cancelling ? ' disabled' : ''}>${W.cancelling ? 'Cancelling…' : 'Cancel'}</button>` : '<button class="wo-close" data-w="close">Close</button>'}</nav>${popHtml()}`;
   W.view = {v, items, room};
+}
+
+// Where the save goes, asked once every order is signed (owner, 20 Dec 2026). PS5 sends through GarlicSaves; Xbox
+// and PC build the file and save it where the user picks.
+const slotName = f => !f ? 'the save' : /sce_sdmemory|memory\.dat/i.test(f) ? 'Autosave' : 'Slot ' + (parseInt(f.slice(-4), 10) + 1);
+const PC_SRC = ['pcport', 'victory', 'whiplash'];
+const DEST = {ps5: 'PS5', xbox: 'Xbox', pc: 'PC'};
+// Copy to another slot: the 15 story slots, SARC0000 to SARC0014 (Slot 1 to 15). On a PS5 download the slot must
+// already hold a save there (its container is reused); a file can go to any slot.
+const SLOTS = Array.from({length: 15}, (_, i) => 'SARC' + String(i).padStart(4, '0'));
+const slotFile = inner => 'sdimg_SAVEDATA' + inner;
+const curInner = () => /SARC\d{4}$/.exec(D.S.save || '')?.[0];
+// A PS5 download knows every slot the PS5 holds: a copy always goes to the next free one, made new (owner, 20 Dec 2026).
+const nextFree = () => { const have = new Set((D.S.st?.slots || []).map(s => s.file)); return SLOTS.find(x => !have.has(slotFile(x))) || null; };
+function copyHtml() {
+  const cur = curInner();
+  if (!cur) return '';
+  const local = !!D.S.st?.localEdit;
+  if (!local) {
+    const n = nextFree();
+    return `<div class="xp-slot"><label><input type="checkbox" data-copynew${W.copy ? ' checked' : ''}${n ? '' : ' disabled'}>
+      ${n ? `Also copy to a new slot (Slot ${+n.slice(4) + 1})` : 'All 15 slots hold a save: no new slot'}</label></div>`;
+  }
+  return `<div class="xp-slot"><label for="xp-copy">Copy to</label><select id="xp-copy" data-copy>
+    <option value="">No copy (${esc(slotName(D.S.save))} only)</option>${SLOTS.filter(x => x !== cur).map(x => {
+      const sl = (D.S.st?.slots || []).find(s => s.file === slotFile(x));
+      return `<option value="${x}"${W.copy === x ? ' selected' : ''}>Slot ${+x.slice(4) + 1}${sl ? ' · ' + esc(sl.subtitle || 'has a save') : local ? '' : ' · empty'}</option>`;
+    }).join('')}</select></div>`;
+}
+function destDefault() { const st = D.S.st, src = st?.localEdit ? st.platform?.source || 'ps5' : 'ps5'; return src === 'ps5' || src === 'xbox' ? src : 'pc'; }
+// A Windows XP style box over the work order: the question, then what to do on the PS5 while it sends. It goes when the
+// send or the file is done.
+function popHtml() {
+  if (!W.pop) return '';
+  let title = 'Send save', body;
+  if (W.pop === 'ask') {
+    const def = destDefault();
+    body = `<p>Where is this save going?</p>${copyHtml()}${W.copyErr ? `<p class="xp-err">${esc(W.copyErr)}</p>` : ''}<div class="xp-btns">${Object.entries(DEST).map(([k, n]) =>
+      `<button class="xp-btn${k === def ? ' def' : ''}" data-w="dest" data-t="${k}">${n}</button>`).join('')}</div>`;
+  } else if (W.pop === 'ps5') {
+    title = 'Send to PS5';
+    body = `<p><b>On the PS5:</b></p><ol><li>Delete the GTA VI save you're replacing (${esc(slotName(D.S.save))}).${W.copy ? ` Slot ${+W.copy.slice(4) + 1} is new: nothing to delete there.` : ''}</li>
+      <li>Go to Settings &gt; System &gt; Data Transfer and choose Continue.</li></ol>
+      ${W.power ? '<p class="xp-now">Press the PS5 power button once, briefly.</p>' : ''}<p class="xp-st">${esc(W.msg || 'Writing the save…')}</p>`;
+  } else if (W.pop === 'keys') {
+    title = 'Key file needed';
+    body = `<p>Xbox and PC files are sealed with the game key file. Stance Lab needs it once and keeps it.</p>
+      <ul class="xp-list"><li><b>Download</b> gets it from the GTA-6-Save-decrypt project on GitHub (alfizari) and checks it.</li>
+      <li><b>Load file…</b> uses a copy you already have (its keys file, as plain text).</li></ul>
+      ${W.keyErr ? `<p class="xp-err">${esc(W.keyErr)}</p>` : ''}
+      <div class="xp-btns"><button class="xp-btn def" data-w="keysyes">Download</button><button class="xp-btn" data-w="keysload">Load file…</button><button class="xp-btn" data-w="keysno">Cancel</button></div>`;
+  } else body = `<p class="xp-st">${esc(W.msg || 'Building the file…')}</p>`;
+  return `<div class="xp" role="alertdialog" aria-label="${title}"><div class="xp-title"><span>${title}</span>
+    <button class="xp-x" data-w="xpx" aria-label="${W.pop === 'ask' ? 'Close' : 'Cancel'}"${W.cancelling ? ' disabled' : ''}>✕</button></div>
+    <div class="xp-body">${body}</div></div>`;
+}
+function askDest() { W.copy = ''; W.copyErr = ''; return new Promise(res => { W.dest = {res}; W.pop = 'ask'; render(); }); }
+async function pickFile(target) {
+  const ext = target === 'ps5-file' ? '' : '.zip', base = `DB Stance Lab - ${W.copy ? 'Slot ' + (+W.copy.slice(4) + 1) : slotName(D.S.save)} - ${target === 'xbox' ? 'Xbox' : target === 'ps5-file' ? 'PS5' : 'PC'}`;
+  const f = D.S.save || '', raw = W.copy || (/sce_sdmemory|memory\.dat/i.test(f) ? 'memory.dat' : 'SARC' + f.slice(-4));
+  if (!window.showSaveFilePicker) return {fallback: true};
+  return window.showSaveFilePicker({suggestedName: ext ? base + ext : raw, ...(ext ? {types: [{description: 'Zip file', accept: {'application/zip': ['.zip']}}]} : {})});
+}
+async function exportTo(target, handle) {
+  const st = D.S.st, body = {selectionId: st.selectionId, file: D.S.save, target, ...(W.copy ? {slot: W.copy} : {})};
+  const build = async () => {
+    try { return await api('/api/platform/export', body); }
+    catch (e) { if (e.code !== 'platform_need_profile') throw e; return api('/api/platform/export', {...body, mode: 'folder'}); }
+  };
+  let out;
+  try { out = await build(); }
+  catch (e) {
+    if (e.code !== 'xbox_keys_missing') throw e;
+    // Xbox and PC files are sealed with the game's key file, fetched once from its known source and checked.
+    W.keyErr = '';
+    for (;;) {
+      const go = await new Promise(res => { W.keys = res; W.pop = 'keys'; render(); });
+      W.keys = null;
+      if (!go) throw Object.assign(new Error('The key file is needed for Xbox and PC files.'), {code: 'xbox_keys_missing'});
+      if (go === 'loaded') break;
+      W.pop = 'file'; W.msg = 'Downloading the key file…'; render();
+      try { await api('/api/xbox/keys', {fetch: true}); break; }
+      catch (k) { W.keyErr = 'Download failed: ' + (k.message || k.code) + '. Try again or load the file.'; }
+    }
+    W.msg = 'Building the file…'; render();
+    out = await build();
+  }
+  const url = '/api/platform/download?' + new URLSearchParams({id: out.id});
+  if (handle && !handle.fallback) {
+    const blob = await (await fetch(url, {cache: 'no-store'})).blob(), w = await handle.createWritable();
+    await w.write(blob); await w.close(); return handle.name;
+  }
+  const a = Object.assign(document.createElement('a'), {href: url, download: out.name || ''});
+  document.body.append(a); a.click(); a.remove(); return out.name;
 }
 
 async function waitJob(since) {
@@ -160,9 +254,15 @@ async function sign() {
 function unsign() { const {v} = W.view || {}; if (v && !W.busy) { delete W.sig[v.guid]; W.err = ''; render(); } }
 async function send(list) {
   const guids = list.map(x => x.guid), keeps = Object.fromEntries(guids.map(g => [g, D.staged(g)]));
-  const done = msg => { D.markSent(guids); for (const g of guids) delete W.sig[g]; W.busy = false; W.cancelling = false; W.power = false; W.msg = msg; render();
+  const done = msg => { D.markSent(guids); for (const g of guids) delete W.sig[g]; W.busy = false; W.cancelling = false; W.power = false; W.pop = null; W.msg = msg; render();
     setTimeout(() => { W.msg = ''; W.top = 0; W.page = 0; after(); }, 1400); };
+  let to = {target: 'ps5'};
+  if (!D.S.st?.xboxCloudSession) {
+    to = await askDest();
+    if (!to) { const {v} = W.view || {}; if (v) delete W.sig[v.guid]; render(); return; }
+  }
   const st = D.S.st, local = !!st?.localEdit;
+  W.pop = to.target === 'ps5' && !local ? 'ps5' : to.target !== 'ps5' || to.handle ? 'file' : null;
   W.busy = true; W.msg = 'Writing the save…'; render();
   try {
     const edit = await garageEdit(keeps);
@@ -170,11 +270,18 @@ async function send(list) {
     let since = st?.job?.id || 0;
     await api('/api/patch', {slot: D.S.save, selectionId: st.selectionId, garage: edit});
     const j = await waitJob(since);
-    if (!local) { since = j.id; await api('/api/upload', {}); await waitJob(since); }
+    if (to.target !== 'ps5' || local && to.handle) {
+      W.msg = 'Building the file…'; render();
+      const name = await exportTo(to.target === 'ps5' ? 'ps5-file' : to.target, to.handle);
+      return done(`Saved ${name || 'the file'}`);
+    }
+    if (!local && W.copy) { since = j.id; await api('/api/copy-slot', {from: D.S.save, to: 'new', selectionId: st.selectionId}); since = (await waitJob(since)).id; }
+    else since = j.id;
+    if (!local) { await api('/api/upload', {}); await waitJob(since); }
     const src = st?.platform?.source;
     done(local ? (st?.xboxCloudSession ? 'Saved. Send to Xbox from the Save chip' : src && src !== 'ps5' ? 'Saved. Export it from the Save chip' : 'Saved') : `Sent to the PS5 (${list.length} work order${list.length === 1 ? '' : 's'})`);
   } catch (e) {
-    W.busy = false; W.power = false; W.msg = '';
+    W.busy = false; W.power = false; W.pop = null; W.msg = '';
     const {v} = W.view || {}; if (v) delete W.sig[v.guid];
     W.err = W.cancelling || e.code === 'cancelled' ? 'Cancelled. Sign again to send.' : (e.code ? e.code.replace(/_/g, ' ') + ': ' : '') + (e.message || 'Failed');
     W.cancelling = false;
@@ -230,12 +337,39 @@ function after() { renderNote(); D.renderTree(); if (cars().length) render(); el
 
 function open() { const list = cars(); if (!list.length) return; checkSigs(); const i = list.findIndex(x => !isSigned(x.guid)); if (i >= 0) W.page = i;
   el.hidden = false; document.body.classList.add('wo-open'); W.err = ''; render(); }
-function close() { if (W.busy) return; for (const g of Object.keys(W.held)) settle(g); el.hidden = true; document.body.classList.remove('wo-open'); W.err = ''; renderNote(); D.renderTree(); }
+function close() { if (W.busy) return; if (W.dest) { const r = W.dest.res; W.dest = null; W.pop = null; r(null); } for (const g of Object.keys(W.held)) settle(g); el.hidden = true; document.body.classList.remove('wo-open'); W.err = ''; renderNote(); D.renderTree(); }
 el.addEventListener('click', e => {
   if (e.target === el) return close();
   const t = e.target.closest('button'); if (!t || t.disabled) return;
   const w = t.dataset.w;
   if (w === 'close') return close();
+  if (w === 'keysyes' || w === 'keysno' || (w === 'xpx' && W.keys)) return W.keys?.(w === 'keysyes' ? 'get' : false);
+  if (w === 'keysload') {
+    const inp = Object.assign(document.createElement('input'), {type: 'file'});
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f || !W.keys) return;
+      const r = await fetch('/api/xbox/keys', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: f, cache: 'no-store'});
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.keys) return W.keys('loaded');
+      W.keyErr = 'That isn’t the key file' + (j.detail ? ': ' + j.detail : '.'); render();
+    };
+    inp.click(); return;
+  }
+  if (w === 'xpx') {
+    if (W.dest) { const r = W.dest.res; W.dest = null; W.pop = null; return r(null); }
+    if (W.busy) { W.cancelling = true; render(); api('/api/cancel', {}).catch(() => {}); }
+    return;
+  }
+  if (w === 'dest') {
+    const t0 = t.dataset.t, local = !!D.S.st?.localEdit;
+    if (t0 === 'ps5' && !local) {
+      const r = W.dest.res; W.dest = null; return r({target: 'ps5'});
+    }
+    const src = D.S.st?.platform?.source, target = t0 === 'pc' ? (PC_SRC.includes(src) ? src : 'pcport') : t0;
+    pickFile(target === 'ps5' ? 'ps5-file' : target).then(handle => { const r = W.dest?.res; W.dest = null; r?.({target, handle}); })
+      .catch(e => { if (e.name !== 'AbortError') { W.err = e.message; render(); } });
+    return;
+  }
   if (w === 'sign') return sign();
   if (w === 'unsign') return unsign();
   if (w === 'cancel') { W.cancelling = true; render(); api('/api/cancel', {}).catch(() => {}); return; }
@@ -248,6 +382,10 @@ el.addEventListener('click', e => {
     for (const x of ids) if (W.crossed.has(x) !== on) cross(x);
     render();
   }
+});
+el.addEventListener('change', e => {
+  if (e.target.matches('[data-copy]')) { W.copy = e.target.value; W.copyErr = ''; render(); }
+  if (e.target.matches('[data-copynew]')) { W.copy = e.target.checked ? nextFree() || '' : ''; render(); }
 });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !el.hidden) close(); });
 window.addEventListener('dbsl-workorder', open);

@@ -1,6 +1,6 @@
 import {DEFAULT as STANCE0} from './stancefx.js';
 import * as HQ from './hq.js';
-import {CAL, calMount, calOpen, calToggle, devMode} from './calib.js';
+import {CAL, calMount, calOpen, calToggle, devMode, expHash} from './calib.js';
 import * as THUMBS from './rimthumbs.js';
 import * as RIDE from './ride.js';
 THUMBS.setGate(() => !V.loading);
@@ -53,8 +53,10 @@ const liftPair = () => { const x = rideNow(cur), cups = suspNow() === 'cups'; re
 const liftLinked = () => { const [a, b] = liftPair(); return !M.split.lift && a === b; };
 const fitList = (k, sl) => {
   if (k !== 'ride') return [{w: null, v: 0}, ...(slotInfo(sl)?.options || []).map(w => ({w, v: fitVal(k, w)}))].sort((a, b) => a.v - b.v);
-  if (suspNow() !== 'air') return RIDE.heights(rideOpts(), 'static').map(v => ({w: null, v}));  // static and air cups: static range
+  if (suspNow() === 'static') return RIDE.heights(rideOpts(), 'static').map(v => ({w: null, v}));
   const ax = axOf(sl), x = rideNow(cur);
+  if (suspNow() === 'cups') { const [lf, lr] = liftPair(), l = RIDE.heightsAt(rideOpts(), ax, x.f, x.r, lf, lr);  // the lifts stay
+    return (l.length ? l : [ax === 'r' ? x.r : x.f]).map(v => ({w: null, v})); }
   return RIDE.airHeights(rideOpts(), ax, ax === 'f' ? x.r : x.f).map(v => ({w: null, v}));
 };
 const fitText = (k, x, ax = 'f') => { if (!(k === 'ride' && airy())) return !x.v ? FIT[k].none : FIT[k].txt(x.v);
@@ -74,11 +76,19 @@ function setLift(ax, L) {
   const x = rideNow(cur), [lf, lr] = liftPair(), pair = ax === 'both' ? [L, L] : RIDE.pairFor(rideOpts(), ax, x.f, x.r, L, ax === 'f' ? lr : lf) || (ax === 'f' ? [L, lr] : [lf, L]);
   if (ax !== 'both') M.split.lift = true;
   M.liftPref = pair;
-  const o = rideOpts(), h = RIDE.airWords(o, x.f, x.r, ...pair).length ? [x.f, x.r] : RIDE.nearHeights(o, x.f, x.r, ...pair) || [x.f, x.r];
+  // Owner, 19 Dec 2026: air cups lift front or rear on its own. A pair lifted alone parks at least its lift below the
+  // static pair (air words start at -5), so if it does not fit here only that pair drops, by the smallest step.
+  const o = rideOpts(); let h = [x.f, x.r];
+  if (!RIDE.airWords(o, x.f, x.r, ...pair).length) {
+    if (ax === 'both') h = RIDE.nearHeights(o, x.f, x.r, ...pair) || h;
+    else { const l = RIDE.heightsAt(o, ax, x.f, x.r, ...pair), now = ax === 'f' ? x.f : x.r;
+      if (!l.length) { render(); return; }
+      const v = l.reduce((b, v) => Math.abs(v - now) < Math.abs(b - now) ? v : b, l[0]); h = ax === 'f' ? [v, x.r] : [x.f, v]; }
+  }
   if (h[0] !== h[1]) M.split.ride = true;
   rideSet(h[0], h[1], pair); setStance(stanceNow());
 }
-const liftList = ax => { const x = rideNow(cur), [lf, lr] = liftPair(), o = rideOpts(); return (suspNow() === 'cups' && ax !== 'both' ? RIDE.liftsWith(o, ax, ax === 'f' ? lr : lf) : RIDE.liftsAt(o, ax, x.f, x.r, ax === 'f' ? lr : lf)).filter(L => L || ax !== 'both'); };
+const liftList = ax => { const x = rideNow(cur), [lf, lr] = liftPair(), o = rideOpts(); return (suspNow() === 'cups' && ax !== 'both' ? RIDE.liftsFor(o, ax, x.f, x.r, ax === 'f' ? lr : lf) : RIDE.liftsAt(o, ax, x.f, x.r, ax === 'f' ? lr : lf)).filter(L => L || ax !== 'both' || suspNow() === 'cups'); };  // cups: 0 (static) is a lift too, linked or not
 const liftTxt = L => L ? `+${L} cm` : 'Static';
 function liftStep(ax, d) {
   const ls = liftList(ax), L = liftPair()[ax === 'r' ? 1 : 0], i = ls.indexOf(L), n = Math.max(0, Math.min(ls.length - 1, (i < 0 ? 0 : i) + d));
@@ -86,12 +96,12 @@ function liftStep(ax, d) {
 }
 function fitRide() {
   if (!hasFit('ride')) return;
-  const list = fitList('ride'), x = rideNow(cur);
-  rideSet(nearest(list, x.f).v, nearest(list, x.r).v);
+  const x = rideNow(cur), list = suspNow() === 'air' ? fitList('ride') : RIDE.heights(rideOpts(), 'static').map(v => ({v}));
+  if (list.length) rideSet(nearest(list, x.f).v, nearest(list, x.r).v);
 }
-const hasFit = k => FIT[k].slots.every(slotInfo) && (k !== 'ride' || fitList('ride').length > 1);
+const hasFit = k => FIT[k].slots.every(slotInfo) && (k !== 'ride' || RIDE.heights(rideOpts(), 'static').length > 1);
 const axleVal = (k, ax, get) => { if (k === 'ride') return rideNow(get)[ax]; const [all, f, r] = FIT[k].slots, own = get(ax === 'f' ? f : r); return own ? fitVal(k, own) : fitVal(k, get(all)); };
-const fitLinked = k => k === 'ride' ? !M.split.ride && rideNow(cur).f === rideNow(cur).r : !M.split[k] && !cur(FIT[k].slots[1]) && !cur(FIT[k].slots[2]);
+const fitLinked = k => k === 'ride' ? !M.split.ride && rideNow(cur).f === rideNow(cur).r && (suspNow() !== 'cups' || liftPair()[0] === liftPair()[1]) : !M.split[k] && !cur(FIT[k].slots[1]) && !cur(FIT[k].slots[2]);
 function setSlot(sl, val) { if (same(val, base(sl))) delete M.draft[sl]; else M.draft[sl] = val; }
 function setFit(k, ax, v) {
   if (k === 'ride') { const x = rideNow(cur); if (ax !== 'both') M.split.ride = true; rideSet(ax === 'r' ? x.f : v, ax === 'f' ? x.r : v); return; }
@@ -167,11 +177,12 @@ function fitHtml(k) {
       : fitSlider(k, 'Front', 'f', fitList(k, f), axleVal(k, 'f', cur)) + fitSlider(k, 'Rear', 'r', fitList(k, r), axleVal(k, 'r', cur))}
     <button class="axle-link${linked ? ' on' : ''}" data-fit-link="${k}">${linked ? ICON.link + 'Rear matches front' : ICON.unlink + 'Rear set on its own'}</button></section>`;
 }
-const range = t => { rideOpts(); RIDE.setMode(t); const o = optsMemo.o, l = t === 'air' ? RIDE.airHeights(o, 'both') : RIDE.heights(o, 'static');
-  const L = t === 'air' ? RIDE.airLifts(o).filter(Boolean) : t === 'cups' ? RIDE.liftsWith(o, 'r', 0).filter(Boolean) : [];
+const range = t => { rideOpts(); const o = optsMemo.o; RIDE.setMode(t === 'static' ? 'static' : 'air');
+  let l = t === 'static' ? RIDE.heights(o, 'static') : RIDE.airHeights(o, 'both');
+  if (t === 'cups') { RIDE.setMode('cups'); const lo = RIDE.cupsLow(o); RIDE.setMode('static'); const s = RIDE.heights(o, 'static'); l = [lo, s.at(-1)]; }  // static floor, a lifted pair drops by its lift more
   RIDE.setMode(suspNow()); if (!l.length) return '';
-  const h = `${FIT.ride.txt(l.at(-1))} to ${FIT.ride.txt(l[0])}`;
-  return t === 'air' ? `${h} parked · lift up to +${L.at(-1)} cm` : t === 'cups' ? `${h} · lift one pair up to +${L.at(-1)} cm` : h; };
+  const cm = v => `${v < 0 ? '−' : '+'}${Math.abs(v)}`;
+  return `${cm(l[0])} to ${cm(l.at(-1))} cm`; };
 function liftSlider(label, ax) {
   const ls = liftList(ax), L = liftPair()[ax === 'r' ? 1 : 0], i = Math.max(0, ls.indexOf(L)), id = 'lift:' + ax;
   return `<div class="slide${M.kbd === id ? ' kbd' : ''}"><span>${label}</span><b>${liftTxt(L)}${ls.length > 1 ? ` · ${liftTxt(ls[0])} to ${liftTxt(ls.at(-1))} here` : ' · the only lift here'}</b>
@@ -187,13 +198,13 @@ function liftHtml() {
     <button class="axle-link${linked ? ' on' : ''}" data-lift-link>${linked ? ICON.link + 'Rear matches front' : ICON.unlink + 'Rear set on its own'}</button>
     <div class="air-row"><button class="air-btn${M.airUp ? ' on' : ''}" data-st-air>${M.airUp ? 'Air out' : 'Air up'}</button>
       <span class="dim">Showing the ${M.airUp ? 'driving' : 'parked'} height · A</span></div>
-    ${suspNow() === 'cups' ? '<p class="dim">Air cups: one pair (front or rear) on air, the other static.</p>' : ''}</section>`;
+    ${suspNow() === 'cups' ? '<p class="dim">Air cups: static down to −8 cm. A lifted pair can park lower by its lift; lifting one pair alone drops it just enough to fit.</p>' : ''}</section>`;
 }
 function stanceHtml() {
   const t = suspNow(), tier = (k, b, sub) => `<button class="${t === k ? 'on' : ''}" data-st-type="${k}"><b>${b}</b><span>${sub}</span></button>`;
   return `<p class="saved-note"><span class="saved-tag">Written to the save</span> These are the game’s own tuning options. Everything here is possible in game; some combinations are blocked on purpose.</p>
     ${hasFit('ride') ? `<section class="axle"><h4>Suspension</h4><div class="susp">
-      ${tier('static', 'Static', range('static'))}${tier('air', 'Air suspension', range('air'))}${tier('cups', 'Air cups', range('cups'))}</div>
+      ${tier('static', 'Static', range('static'))}${tier('air', 'Air Lift', range('air'))}${tier('cups', 'Air cups', range('cups'))}</div>
 </section>` : ''}
     ${fitHtml('ride')}${liftHtml()}${fitHtml('camber')}${fitHtml('track')}
     <button class="mod-reset st-reset" data-st-reset>Reset stance</button>`;
@@ -307,10 +318,10 @@ const pickedWheel = () => rimIndex().canon(axleNow() === 'rear' ? (cur('rims_rea
 const sizeSlot = () => axleNow() === 'rear' ? 'size_rear_test' : 'wheel_rim_size';
 const tyreSlot = () => axleNow() === 'rear' ? 'tyres_rear' : 'tyres';
 const wFilter = () => M.wfilter ?? ALL;
-const STYLES = ['Street', 'Sport', 'Muscle', 'Classic', 'Off-road', 'Truck', 'Lowrider', 'Donk', 'Luxury', 'Other'];
-const STYLE_OF = {street: 'Street', motorbike_street: 'Street', motorbike_scooter: 'Street', motorbike_bicycle: 'Street', race: 'Sport',
-  motorbike_sports: 'Sport', muscle: 'Muscle', hotrod: 'Muscle', retro: 'Classic', motorbike_classic: 'Classic', motorbike_custom: 'Classic',
-  offroad: 'Off-road', motorbike_offroad: 'Off-road', quad: 'Off-road', truck: 'Truck', industrial: 'Truck', uni_steel: 'Truck', serv911: 'Truck',
+const STYLES = ['Street', 'Sport', 'Muscle', 'Classic', 'Off-road', 'Truck', 'Lowrider', 'Donk', 'Luxury', 'Bike', 'Quad', 'Other'];
+const STYLE_OF = {street: 'Street', race: 'Sport', muscle: 'Muscle', hotrod: 'Muscle', retro: 'Classic',
+  motorbike_street: 'Bike', motorbike_scooter: 'Bike', motorbike_bicycle: 'Bike', motorbike_sports: 'Bike', motorbike_classic: 'Bike', motorbike_custom: 'Bike',
+  offroad: 'Off-road', motorbike_offroad: 'Bike', quad: 'Quad', truck: 'Truck', industrial: 'Truck', uni_steel: 'Truck', serv911: 'Truck',
   lowrider: 'Lowrider', donk: 'Donk', highend: 'Luxury'};
 const styleOf = p => { const g = rimGroup(p); return /^uni_\d\d_/.test(g) ? OEM : STYLE_OF[g] || 'Other'; };
 const isOem = p => p != null && (rimIndex().oemNames.has(rimName(p)) || /^uni_\d\d_/.test(rimGroup(p)));
@@ -451,8 +462,8 @@ const BODY = [
   ['Rear', ['bumper_r', 'diffuser', 'spoiler', 'exhaust', 'towing']],
   ['Hood and roof', ['bonnet', 'bonnet_catches', 'intakes', 'roof', 'roof_spoiler', 'roof_scoops', 'roof_attachments', 'aerials', 'aerial_mounts']],
   ['Truck bed', ['truckbed_accessories', 'spare_wheels', 'snorkel']],
-  ['Lighting', ['light_tint_front', 'light_tint_rear', 'exhaust_vfx']],
-  ['Emissives', ['lights_front', 'lights_roof', 'lights_truckbed', 'lights_rims', 'lights_underglow', 'lights_interior']],
+  ['Lighting', ['light_tint_front', 'light_tint_rear', 'indicator_tint_front', 'indicator_tint_rear', 'exhaust_vfx']],
+  ['Emissives', ['lights_front', 'lights_roof', 'lights_truckbed', 'x_a90bda68', 'lights_rims', 'lights_underglow', 'lights_interior']],
   ['Interior', ['seat_lf', 'seat_rf', 'steering', 'interior_rollcage']],
   ['Brakes', ['brakediscs', 'brakediscs_rear', 'calipers', 'calipers_rear']],
   ['Plate', ['plate_front_rear', 'plate_base', 'plate_position']],
@@ -467,7 +478,7 @@ function picker(sl) {
   if (all.length <= 12) return pills(sl, all);
   const q = (M.q[sl] || '').toLowerCase();
   const shown = all.filter(p => !q || nameOf(sl, p).toLowerCase().includes(q))
-    .sort((a, b) => (b == null) - (a == null) || nameOf(sl, a).localeCompare(nameOf(sl, b)));
+    .sort((a, b) => (b == null) - (a == null) || nameOf(sl, a).localeCompare(nameOf(sl, b), undefined, {numeric: true}));
   return `<input class="find" type="search" placeholder="Search ${esc(label(sl).toLowerCase())}" data-find="${sl}" value="${esc(M.q[sl] || '')}">
     <div class="rims">${shown.map(p => `<button class="rim${p === cur(sl) ? ' on' : ''}${p === base(sl) ? ' was' : ''}" data-set="${sl}" data-v="${p ?? ''}">${esc(nameOf(sl, p))}</button>`).join('') || '<p class="dim">Nothing matches</p>'}</div>`;
 }
@@ -477,14 +488,18 @@ const partRow = sl => {
     <button class="part-h" data-part="${sl}"><span>${esc(label(sl))}${slotInfo(sl).untested ? ' <em class="dim" title="Not in this car\'s own mod list. Written as a word only; not tested in game.">untested</em>' : ''}</span><b>${esc(nameOf(sl, cur(sl)))}</b><i class="chev"></i></button>
     ${open ? `<div class="part-b">${picker(sl)}</div>` : ''}</div>`;
 };
+const isExp = sl => !!slotInfo(sl)?.experimental;  // experimental lights (garagelights): other cars' light parts
 const sectionsHtml = (list, empty) => list.map(([title, slots]) => {
-  const here = slots.filter(sl => slotInfo(sl) && opts(sl).length);
+  const here = slots.filter(sl => slotInfo(sl) && !isExp(sl) && opts(sl).length);
   return here.length ? `<section class="axle"><h4>${title}</h4>${here.map(partRow).join('')}</section>` : '';
 }).join('') || `<p class="empty">${empty}</p>`;
 const bodyHtml = () => sectionsHtml(BODY, 'No body parts on this car') + (() => {
   const more = Object.keys(M.cat.slots).filter(sl => !SHOWN.has(sl) && !/^(rims|rim\d_|panel_|tyres|wheel_|size_rear|paint|respray|vb_|ride_height|rs_)/.test(sl)
-    && !/^Hidden slot/.test(slotInfo(sl).label) && opts(sl).length);
+    && !/^Hidden slot/.test(slotInfo(sl).label) && !isExp(sl) && opts(sl).length);
   return more.length ? `<section class="axle"><h4>More</h4>${more.map(partRow).join('')}</section>` : '';
+})() + (() => {
+  const exp = expHash() ? Object.keys(M.cat.slots).filter(sl => isExp(sl) && opts(sl).length) : [];
+  return exp.length ? `<section class="axle"><h4>Experimental lights</h4><p class="dim">Light parts from other cars' tuning lists, written to the save. Not tested in game and not shown in 3D.</p>${exp.map(partRow).join('')}</section>` : '';
 })();
 const vinylHtml = () => sectionsHtml(VINYL, 'No liveries or stickers on this car');
 
@@ -846,6 +861,7 @@ const paintOf = staged => {
   return o;
 };
 let hqTimer = 0;
+window.addEventListener('dbsl-exphash', () => render());
 window.addEventListener('dbsl-devmode', () => { const b = root.querySelector('[data-m=calib]'); if (b) { b.hidden = !devMode(); b.classList.toggle('on', calOpen()); } calibMount(); });
 function calibMount() {
   const host = root.querySelector('.mod-view');

@@ -98,10 +98,15 @@ const LAMP_TINT = {
   lf: {'60c13f50': SMOKE(.1), '808b0177': SMOKE(.3), '4c177b88': SMOKE(.5), 'b576d0dd': SMOKE(.7), '094b7189': SMOKE(.9), '7cbe8f76': '5c8cff', '1696f267': '4fe3ff',
     'cdd1ee8d': '62ff6e', 'bc710f8a': 'ffa040', '8019a39f': 'ff70d2', 'f1a7326b': 'a860ff', '701cdf46': 'ff4a3a', '87781935': 'fff0a0'},
   lr: {'46439b70': SMOKE(.1), '24de9186': SMOKE(.3), '174ff8a9': SMOKE(.5), '758f0146': SMOKE(.7), 'ee04746f': SMOKE(.9), '6d956233': 'ff4a3a', '3da95474': 'ffa040',
-    '85d43c26': 'ff70d2', '50bee929': 'a860ff', 'aced1616': '4fe3ff', '9ee476b4': '62ff6e'}};
+    '85d43c26': 'ff70d2', '50bee929': 'a860ff', 'aced1616': '4fe3ff', '9ee476b4': '62ff6e'},
+  // indicator tints (front if, rear ir): transmission 98..63%, then the game's own colour per option
+  if: {'8e58abd0': SMOKE(.02), '7231f5b3': SMOKE(.1), '4da807bc': SMOKE(.2), '7023e483': SMOKE(.29), '8e3122cd': SMOKE(.37), '6b67bfce': 'd3e8ff',
+    '9be0fd10': 'e5ffff', '587d2bd8': 'dcffd8', '8e3a7586': 'ffff19', 'fd418471': 'ffebca', 'a541695b': 'ffd5ca', '619d791b': 'ffcaec', '6ca41845': 'f4caff'},
+  ir: {'6f0c1df1': SMOKE(.02), '5bac716a': SMOKE(.1), '68260ba5': SMOKE(.2), 'abef5466': SMOKE(.29), 'd191a1ee': SMOKE(.37), '9eb4c60d': 'd3e8ff',
+    '59803541': 'e5ffff', '4d64a41c': 'dcffd8', '9ece0de0': 'ffff19', 'ad04da35': 'ffebca', 'c3b5e57d': 'ffd5ca', '990dafd3': 'ffcaec', '0efa82fc': 'f4caff'}};
 function lampTints(ws) {
   const t = {};
-  for (const w of ws) { const h = (w >>> 0).toString(16).padStart(8, '0'); for (const k of ['lf', 'lr']) if (LAMP_TINT[k][h]) t[k] = LAMP_TINT[k][h]; }
+  for (const w of ws) { const h = (w >>> 0).toString(16).padStart(8, '0'); for (const k of ['lf', 'lr', 'if', 'ir']) if (LAMP_TINT[k][h]) t[k] = LAMP_TINT[k][h]; }
   return Object.keys(t).length ? t : null;
 }
 

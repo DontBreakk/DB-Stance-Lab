@@ -31,7 +31,7 @@ updates as you pick.
 
 - **Wheels:** 527 rims in categories (OEM, Street, Sport, Muscle, Classic, Off-road, Truck, Lowrider, Donk, Luxury),
   each with its own picture. Front and rear can differ, tyres and sizing per axle, and the wheel paint per rim zone.
-- **Stance:** static or air suspension, ride height, camber and track width, all the game's own options in its own
+- **Stance:** Static, Air Lift or Air cups, ride height, camber and track width, all the game's own options in its own
   steps, written to the save.
 - **Respray:** colours and materials per part. Drag the body, trunk, doors, fenders or roof onto a colour card, with
   every finish (metallic, matte, chrome, anodized, carbon and more).
@@ -44,7 +44,7 @@ updates as you pick.
 
 ### Work orders
 Each change goes on a clipboard per car. Cross a line out to drop it, then sign. Signing writes the save and sends it to
-the PS5, or saves it into the file you opened.
+the PS5, or saves it into the file you opened (see [Send your edits to the game](#send-your-edits-to-the-game)).
 
 ### Xbox and PC saves (experimental)
 **Xbox cloud saves:** on the terminal, **Xbox? Sign in with the Xbox app**. Stance Lab uses the Xbox app's own sign-in
@@ -96,6 +96,29 @@ For an opened file (Xbox, PC or a decrypted PS5 save), signing saves the file in
 1. **Sign in** to GarlicSaves (the terminal shows a code to enter on their page).
 2. **Pair the PS5:** on the PS5, open Settings > System > Data Transfer, and keep it on the same network.
 3. **Download**, then pick a save slot. Press the PS5's power button once, briefly, when asked.
+
+### Send your edits to the game
+1. **Modify** a car, make your changes, then **Confirm to work order**. A note shows how many work orders are pending.
+
+   ![Work orders pending](docs/screenshots/work-order-pending.png)
+
+2. Click the note to open the work order. Check each line, and cross out with **X** anything you don't want.
+3. **Sign here.** With more than one car, each work order is signed in turn; the last signature asks where the save is
+   going: **PS5**, **Xbox** or **PC** (the one matching your save is highlighted).
+
+   ![Work order](docs/screenshots/work-order.png)
+
+**PS5:** the send starts at once, and the box shows what to do on the console:
+1. Delete the GTA VI save you're replacing (the slot named in the box).
+2. Go to Settings > System > Data Transfer and choose **Continue**.
+3. When asked, press the PS5's power button once, briefly. That starts the transfer.
+4. Wait for **Sent to the PS5** and the **APPROVED** stamp, then start GTA VI and load the slot you edited (not the Autosave).
+
+**Xbox or PC:** choose where to save the file; Stance Lab builds it there. The first time, it needs the game's key file:
+**Download** gets it from the GTA-6-Save-decrypt project on GitHub (alfizari) and checks it, or **Load file…** uses a copy
+you already have. It's kept for next time.
+
+Xbox cloud saves skip the question: send them with **Send to Xbox** from the Save chip.
 
 ## For developers
 

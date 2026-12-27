@@ -946,7 +946,7 @@ def _car_mods(v, recs, cars=None):
         st['words'] = list(words)
         kids = v['kids'].get(r['guid'], ())
         for slot, ws in _slot_words(m['hash'], words).items():
-            sh = None if gmods.tint_added(m['hash'], slot) else J('slotid_vmod_%s_base_%s' % (m['name'], slot))
+            sh = None if gmods.word_only(m['hash'], slot) else J('slotid_vmod_%s_base_%s' % (m['name'], slot))
             rows = [k for k in kids if k['item'] in gmods.BLOCKS[slot]] if slot in gmods.BLOCK_ROWS else                 [] if slot in gmods.EXTRA_KEYS or sh is None else [k for k in kids if k['slot'] == sh]
             if slot in gmods.BLOCK_ROWS:
                 sh = rows[0]['slot'] if rows else None
@@ -1347,6 +1347,7 @@ def _mod_catalogue(mh):
              'options': [fl.hexid(w) for w in d['options']], 'nullable': d['nullable'], 'new': sl in gmods.NEW,
              'model3d': sl not in gmods.NOT_3D, 'hidden': sl in gmods.EXTRA_KEYS,
              **({'untested': True} if gmods.tint_added(mh, sl) else {}),
+             **({'experimental': True} if gmods.light_added(mh, sl) else {}),
              **({'stockLabel': gmods.STOCK_LABELS[sl]} if sl in gmods.STOCK_LABELS else {})}
             for sl, d in gmods.slots(mh).items()]
 
@@ -1404,7 +1405,7 @@ def _mods_for_build(mh, d, pairs, config=None):
     st = {'words': words, 'slots': {}}
     for slot, ws in _slot_words(mh, words).items():
         st['slots'][slot] = {'word': ws[0] if len(ws) == 1 else None, 'words': ws, 'rows': [],
-                             'slot': None if slot in gmods.BLOCK_ROWS or gmods.tint_added(mh, slot) else J('slotid_vmod_%s_base_%s' % (name, slot)),
+                             'slot': None if slot in gmods.BLOCK_ROWS or gmods.word_only(mh, slot) else J('slotid_vmod_%s_base_%s' % (name, slot)),
                              'locked': len(ws) > 1}
     new, _remove, add, _changes = _mod_changes(st, want)
     if set(new) & set(TRACKER_WORDS):

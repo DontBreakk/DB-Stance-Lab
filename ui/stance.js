@@ -61,8 +61,24 @@ function renderChips() {
   else if (st.localEdit) chip('device', 'ok', 'Save file');
   else chip('device', c ? (st.paired ? 'ok' : 'warn') : 'bad', c ? (c.name || c.host) + (st.paired ? '' : ' · not paired') : 'No PS5');
   const slot = (st.slots || []).find(s => s.file === S.save);
+  renderSlotPick();
   chip('save', slot ? (slot.decrypt ? 'warn' : 'ok') : 'bad', slot ? `${slotLabel(slot.file)} · ${slot.subtitle || ''}` : (st.hasSession ? 'Pick a save' : 'No save'));
 }
+
+// The save slot picker on the home screen, beside the Garage title (owner, 20 Dec 2026).
+function renderSlotPick() {
+  const sel = $('#slot-pick'), st = S.st, list = (st?.slots || []).filter(s => s.file !== AUTOSAVE || s.file === S.save || S.showAuto);
+  sel.hidden = list.length < 2;
+  if (sel.hidden) return;
+  const html = list.map(s => `<option value="${esc(s.file)}"${s.file === S.save ? ' selected' : ''}>${esc(slotLabel(s.file))}${s.subtitle ? ' · ' + esc(s.subtitle) : ''}${s.modified ? ' · edited' : ''}</option>`).join('');
+  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
+  sel.value = S.save || '';
+}
+function openSlot(file) {
+  localStorage.setItem(saveKey(), file); S.save = file; S.sel = null; S.garage = null; S.garageFor = null;
+  renderTree(); renderChips();
+}
+$('#slot-pick').addEventListener('change', e => { if (e.target.value && e.target.value !== S.save) openSlot(e.target.value); });
 
 function stepNow() {
   const st = S.st; if (!st) return -1;
@@ -78,9 +94,19 @@ function jobLine(kinds) {
   if (!j || !kinds.includes(j.kind)) return '';
   const p = j.progress && j.progress.total ? Math.round(100 * j.progress.files / j.progress.total) : null;
   const words = {pair_waiting_console: 'WAITING FOR THE PS5: SETTINGS > SYSTEM > DATA TRANSFER', pair_reading: 'READING THE PS5...',
-    need_power: 'PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY', connecting: 'CONNECTING...', downloading: 'DOWNLOADING...', decrypting: 'DECRYPTING...'};
+    need_power: 'PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY', connecting: 'CONNECTING...', choose_account: 'MORE THAN ONE GTA VI SAVE ON THIS PS5. PICK ONE:', downloading: 'DOWNLOADING...', decrypting: 'DECRYPTING...'};
   const txt = j.error ? (j.error.detail || j.error.code || 'FAILED') : (words[j.stage] || j.hint || j.stage || j.status);
   return `${p != null ? `<div class="t-bar"><i style="width:${p}%"></i></div>` : ''}<div class="t-sub${j.error ? ' t-err' : ''}">${esc(String(txt).toUpperCase())}</div>`;
+}
+// Several PS5 accounts, or one account's GTA VI copies from two store regions, have a save: the download waits for one.
+const REGION = {americas: 'AMERICAS', europe: 'EUROPE AND AUSTRALIA', japan: 'JAPAN', asia: 'ASIA', korea: 'KOREA'};
+function acctHtml(j) {
+  if (j.stage !== 'choose_account' || !j.accounts?.length) return '';
+  const copies = new Set(j.accounts.map(a => a.title)).size > 1;
+  const when = t => t ? new Date(t).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}).toUpperCase() : '';
+  return `<div class="t-list">${j.accounts.map(a =>
+    `<button class="t-pick" data-owner="${esc(a.id)}"${a.title ? ` data-title="${esc(a.title)}"` : ''}${S.acct ? ' disabled' : ''}><span>${esc(String(a.name || a.id).toUpperCase())}${copies
+      ? ' · GTA VI ' + esc(REGION[a.region] || a.title || '') : ''}</span><span>${esc(when(a.savedAt))}</span></button>`).join('')}</div>`;
 }
 const HIST = {at: 0, list: null};
 function history() {
@@ -135,7 +161,7 @@ function bootLines() {
   else if (dl && busy) {
     const power = st.job.stage === 'need_power' || st.job.needPower;
     L.push({tag: 'RUNNING', text: 'DOWNLOADING SAVES FROM THE PS5', sub: `<div class="t-sub">1. KEEP THE PS5 ON AND STANCE LAB OPEN.<br>2. WHEN ASKED, PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY.<br>3. WAIT FOR THE DOWNLOAD, THEN PICK A SAVE SLOT BELOW.</div>
-      ${power ? '<div class="t-power">PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY</div>' : ''}${jobLine(['download'])}
+      ${power ? '<div class="t-power">PRESS THE PS5 POWER BUTTON ONCE, BRIEFLY</div>' : ''}${jobLine(['download'])}${acctHtml(st.job)}
       <div class="t-row"><button class="t-btn" data-do="dlcancel"${S.dlCancel ? ' disabled' : ''}>${S.dlCancel ? 'CANCELLING...' : 'CANCEL'}</button></div>`});
   } else if (dl && st.job.error?.code === 'cancelled' && st.hasSession) {
     const cur = st.snapshot?.date;
@@ -250,15 +276,19 @@ $('#chip-save').onclick = () => {
 $('#panel').addEventListener('click', e => { if (e.target.id === 'panel') closePanel(); });
 
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-do],[data-host],[data-slot],[data-open]');
+  const t = e.target.closest('[data-do],[data-host],[data-slot],[data-open],[data-owner]');
   if (!t) return;
   S.err = '';
   try {
     if (t.dataset.open) { window.open(t.dataset.open, '_blank', 'noopener'); return; }
+    if (t.dataset.owner) {
+      S.acct = true; renderWizard();
+      try { await api('/api/choose-account', {owner: t.dataset.owner, ...(t.dataset.title ? {title: t.dataset.title} : {})}); } finally { S.acct = false; }
+      return;
+    }
     if (t.dataset.host) { await api('/api/console', {host: t.dataset.host}); S.discovered = null; return; }
     if (t.dataset.slot) {
-      localStorage.setItem(saveKey(), t.dataset.slot); S.save = t.dataset.slot; S.sel = null; S.garage = null; S.garageFor = null;
-      renderTree(); if (S.panelOpen) closePanel(); return;
+      openSlot(t.dataset.slot); if (S.panelOpen) closePanel(); return;
     }
     const d = t.dataset.do;
     if (d === 'close') closePanel();
