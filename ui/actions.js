@@ -115,7 +115,7 @@ function picker(head, sub) {
     <div class="pk-cls"><button class="chip-s${A.cls ? '' : ' on'}" data-cls="">All</button>${classes.map(c => `<button class="chip-s${A.cls === c ? ' on' : ''}" data-cls="${esc(c)}">${esc(c)}</button>`).join('')}</div>
     <input class="find" id="rp-q" type="search" placeholder="Search" value="${esc(A.q)}">
     <div class="rp-grid">${list.map((x, i) => `<button class="rp" data-pick="${i}">${x.pic ? `<img src="${esc(x.pic)}" alt="" loading="lazy">` : '<span class="nopic"></span>'}<b>${esc(x.label)}</b><span>${esc(x.cls)}${x.note ? ' · ' + esc(x.note) : ''}</span></button>`).join('') || '<p class="dim">Nothing matches</p>'}</div>
-    <div class="dlg-btns">${A.act === 'add' ? '<button data-a="import" class="left">Import cars from a file…</button>' : ''}<button data-a="cancel">Cancel</button></div>`);
+    <div class="dlg-btns">${A.act === 'add' ? '<button data-a="import" class="left">Import a code or file…</button>' : ''}<button data-a="cancel">Cancel</button></div>`);
   const i = dlg.querySelector('#rp-q');
   i.oninput = () => { A.q = i.value; ACTS[A.act](A.v); const j = dlg.querySelector('#rp-q'); j.focus(); j.setSelectionRange(A.q.length, A.q.length); };
 }
@@ -131,23 +131,57 @@ function doAdd(x) {
   toast('Added to the work order'); hide();
 }
 
+// IMPORT: a pasted code (SGV2, the short one Save Garage and the game menu use; SGV1 too) or a vehicle file
+const importWhy = {share_checksum: 'A character is missing or wrong. Copy the whole code again.', share_not_code: 'That is not a vehicle code. It starts with SGV2-.',
+  share_outfit_code: 'That is an outfit code, not a vehicle.', share_version: 'This code was made by a newer version.', share_empty: 'Paste a code first.',
+  share_too_long: 'That is too long to be a vehicle code.', share_base_changed: 'This code was made from a build this version doesn’t have.',
+  share_unknown_model: 'This vehicle isn’t known here.', model_held_back: why.model_held_back, share_edition_missing: 'This save doesn’t have that car’s edition.',
+  share_tracker: 'This code carries a tracker, so it can’t be added.'};
+const importSay = r => importWhy[r.refused] || 'This code can’t be added.';
 function importCars() {
+  show(`<h3>Import a car</h3><p class="dim">Paste a Save Garage or DB Stance Lab code.</p>
+    <textarea class="code" id="imp-code" rows="4" spellcheck="false" autocomplete="off" placeholder="SGV2-…"></textarea>
+    <p class="err" id="imp-err" hidden></p>
+    <div class="dlg-btns"><button data-a="import-file" class="left">Use a file…</button><button data-a="cancel">Cancel</button><button class="primary" data-a="import-code">Add to work order</button></div>`);
+  dlg.querySelector('#imp-code').focus();
+}
+async function importCode() {
+  const err = dlg.querySelector('#imp-err'), code = dlg.querySelector('#imp-code').value;
+  const say = t => { err.textContent = t; err.hidden = false; };
+  err.hidden = true;
+  if (!code.trim()) return say(importWhy.share_empty);
+  try {
+    const r = await api('/api/garage/import', {file: D.S.save, code});
+    if (r.refused) return say(importSay(r));
+    const c = r.cars[0];
+    if (c.refused) return say(importSay(c));
+    const no = placeCars([{...c.car, label: c.check?.label}]);
+    if (no) say(no);
+    else if (c.check?.leftOut) toast(`Added to the work order. ${c.check.leftOut} part${c.check.leftOut > 1 ? 's' : ''} from another car left out`);
+  } catch (e) { say(e.message); }
+}
+function importFile() {
   const inp = document.createElement('input');
   inp.type = 'file'; inp.accept = '.json,.sgvehicle.json';
   inp.onchange = async () => {
     let cars;
     try { const j = JSON.parse(await inp.files[0].text()); cars = j?.format === 'save-garage-vehicles' ? j.vehicles : null; } catch { cars = null; }
     if (!Array.isArray(cars) || !cars.length) return toast('Not a vehicle file');
-    const cat = Object.fromEntries((D.S.garage.catalogue || []).map(m => [m.model, m]));
-    const taken = new Set(D.S.garage.vehicles.map(x => { const st = D.staged(x.guid); return st._add?.spot; }).filter(Boolean));
-    const removing = D.S.garage.vehicles.filter(x => D.staged(x.guid)._remove && !x._addOf && x.spotId && !x.spotId.includes(':ambient') && !taken.has(x.spotId)).map(x => x.spotId);
-    const open = D.openSpots().filter(x => x.open).map(x => x.id);
-    const spots = [...new Set([A.spot, ...open, ...removing].filter(Boolean))];
-    if (cars.length > spots.length) return toast(`${cars.length} cars, ${spots.length} spaces: remove more cars first`);
-    cars.forEach((c, i) => D.setStaged(D.ADD + spots[i], {_add: {model: c.model, label: c.label || cat[c.model]?.label || c.model, shared: (({label, note, ...car}) => car)(c), spot: spots[i]}}));
-    D.renderTree(); toast(`${cars.length} car${cars.length > 1 ? 's' : ''} added to the work order`); hide();
+    const no = placeCars(cars); if (no) toast(no);
   };
   inp.click();
+}
+// puts shared cars in empty spaces as work orders; returns why not
+function placeCars(cars) {
+  const cat = Object.fromEntries((D.S.garage.catalogue || []).map(m => [m.model, m]));
+  const taken = new Set(D.S.garage.vehicles.map(x => { const st = D.staged(x.guid); return st._add?.spot; }).filter(Boolean));
+  const removing = D.S.garage.vehicles.filter(x => D.staged(x.guid)._remove && !x._addOf && x.spotId && !x.spotId.includes(':ambient') && !taken.has(x.spotId)).map(x => x.spotId);
+  const open = D.openSpots().filter(x => x.open).map(x => x.id);
+  const spots = [...new Set([A.spot, ...open, ...removing].filter(Boolean))];
+  if (cars.length > spots.length) return spots.length ? `${cars.length} cars, ${spots.length} spaces: remove more cars first` : 'Every garage is full. Remove a car first.';
+  cars.forEach((c, i) => D.setStaged(D.ADD + spots[i], {_add: {model: c.model, label: c.label || cat[c.model]?.label || c.model, shared: (({label, note, ...car}) => car)(c), spot: spots[i]}}));
+  D.renderTree(); toast(`${cars.length} car${cars.length > 1 ? 's' : ''} added to the work order`); hide();
+  return '';
 }
 
 function replace(v) {
@@ -197,7 +231,7 @@ async function share(v) {
     if (r.refused) throw new Error(why[r.refused] || r.refused);
     const c = r.cars?.[0];
     A.file = r.file; A.ext = r.fileExt || '.sgvehicle.json';
-    show(`<h3>Share ${title(v)}</h3><p class="dim">Anyone with DB Stance Lab can add this car from the code.</p>
+    show(`<h3>Share ${title(v)}</h3><p class="dim">DB Stance Lab, Save Garage and the game menu can all read this code.${Object.keys(D.staged(v.guid)).length ? ' Changes still in the work order aren’t in it yet.' : ''}</p>
       <textarea class="code" readonly rows="4">${esc(c.code)}</textarea>
       <div class="dlg-btns"><button data-a="cancel">Close</button><button data-a="file">Save file</button><button class="primary" data-a="copy">Copy code</button></div>`);
   } catch (e) { show(`<h3>Share ${title(v)}</h3><p class="err">${esc(e.message)}</p><div class="dlg-btns"><button data-a="cancel">Close</button></div>`); }
@@ -228,6 +262,8 @@ dlg.addEventListener('click', e => {
   if (a === 'cancel') return hide();
   if (a === 'give') { const p = D.S.garage.properties.find(x => x.id === A.pid); D.setStaged(D.GIVE + p.id, {_give: {pid: p.id, label: p.label}}); D.renderTree(); toast('Added to the work order'); return hide(); }
   if (a === 'import') return importCars();
+  if (a === 'import-code') return importCode();
+  if (a === 'import-file') return importFile();
   if (a === 'rename') return doRename(v);
   if (b.dataset.gp) { A.gp = b.dataset.gp; return A.act === 'duplicate' ? duplicate(v) : replaceWhere(v); }
   if (a === 'back') { A.model = null; return replace(v); }

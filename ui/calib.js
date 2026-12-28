@@ -1,23 +1,22 @@
 
 export const CAL_DEF = {
+  measured: true,
   rideFactory: false,
-  rideOffset: -2,
+  rideOffset: 0,
   airDrop: 0,
   rideScale: 1,
-  flush: 1,
+  flush: 0,
   tuck: 0.5,
   flushStock: false,
   track: 0,
   camberPivot: 1,
   camberScale: 1,
-  tyreSize: 0.50,
-  beadSeat: true,
-  ratioScale: 1,
   rimScale: 1,
   tyreWidth: 1,
   tyreRadius: 1,
 };
-const KEY = 'dbsl.calib', UIKEY = 'dbsl.calib.ui';
+const KEY = 'dbsl.calib2',   // 2: the tyres follow the game's rule; tuning done against the old ones is dropped
+   UIKEY = 'dbsl.calib.ui';
 const load = (k, def) => { try { const o = JSON.parse(localStorage.getItem(k) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
 export const CAL = {...CAL_DEF};
 for (const [k, v] of Object.entries(load(KEY))) if (k in CAL_DEF && typeof v === typeof CAL_DEF[k]) CAL[k] = v;
@@ -65,6 +64,8 @@ export const calOpen = () => UI.open && devMode();
 export function calToggle(on = !UI.open) { UI.open = on; saveUI(); }
 
 const GROUPS = [
+  ['Measured in game', [
+    ['measured', 'Use Hash Lab’s measurements', null]]],
   ['Ride height', [
     ['rideOffset', 'Offset', -10, 10, 0.5, v => `${v > 0 ? '+' : ''}${v} cm`],
     ['airDrop', 'Air parked', -10, 4, 0.5, v => `${v > 0 ? '+' : ''}${v} cm`],
@@ -78,10 +79,7 @@ const GROUPS = [
     ['camberPivot', 'Camber pivot', 0, 1, 0.05, v => v === 0 ? 'centre' : v === 1 ? 'tyre top' : v.toFixed(2)],
     ['camberScale', 'Camber strength', 0, 2, 0.05, v => `×${v.toFixed(2)}`]]],
   ['Tyres', [
-    ['tyreSize', 'Tyre option size', 0, 0.6, 0.005, v => v ? v.toFixed(3) : 'per car'],
-    ['beadSeat', 'Rim in tyre’s bead', null],
     ['rimScale', 'Rim size', 0.8, 1.2, 0.01, v => `×${v.toFixed(2)}`],
-    ['ratioScale', 'Size word ratio', 0.8, 1.2, 0.01, v => `×${v.toFixed(2)}`],
     ['tyreRadius', 'Tyre height', 0.85, 1.15, 0.01, v => `×${v.toFixed(2)}`],
     ['tyreWidth', 'Tyre width', 0.7, 1.4, 0.01, v => `×${v.toFixed(2)}`]]]];
 const ROW = Object.fromEntries(GROUPS.flatMap(([, rows]) => rows.map(r => [r[0], r])));

@@ -3,7 +3,7 @@
 **A car workshop for GTA VI story saves.** Pick a car from your garage, see it in 3D, change its wheels, stance, paint
 and body, sign a work order, and send it back to your console.
 
-`V1.0.1` · Windows · PS5 (through GarlicSaves and a paired PS5) · Xbox Series (cloud saves or files, experimental) · PC-port save files
+`V1.0.3` · Windows · PS5 (through GarlicSaves and a paired PS5) · Xbox Series (cloud saves or files, experimental) · PC-port save files
 
 [Releases](https://github.com/DontBreakk/DB-Stance-Lab/releases) · [Report a problem](https://github.com/DontBreakk/DB-Stance-Lab/issues/new) · [About this Project](ABOUT.md)
 
@@ -103,7 +103,7 @@ Xbox cloud saves skip the question: send them with **Send to Xbox** from the Sav
 
 ## For developers
 
-**Dev Tools** (`DB-Stance-Lab-V1.0.1-DevTools.zip`, unzip into the app folder; `devtools\` in this repo): drag and drop
+**Dev Tools** (`DB-Stance-Lab-V1.0.3-DevTools.zip`, unzip into the app folder; `devtools\` in this repo): drag and drop
 tools, Node.js needed for the model ones. Its `devtools` folder also turns on the app's Settings button.
 
 | Tool | What it does |

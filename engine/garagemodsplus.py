@@ -110,13 +110,18 @@ for (_sl, _lab), _w in zip(VB_SLOTS, VB_WORDS):
 SIZE_WORDS = tuple(sorted((w for w in words(LOOSE.get('wheel_rim_size', '')) if str(NAME.get(w, '')).startswith('Sizing: ')),
                            key=lambda w: int(NAME[w].split(': ')[1])))
 REAR_SIZE_IDS = {w: J('sgsize|rear|%08x' % w) for w in SIZE_WORDS}
-BLOCKS['size_rear_test'] = {oid: (w,) for w, oid in REAR_SIZE_IDS.items()}
+# The game has a rim size slot per axle (wheel_rim_size_front, wheel_rim_size_rear), each with a twin of every whole-car
+# word: same order in the live part table, and the ten cars that ship with one measure exactly so (27 Dec 2026). A second
+# whole-car word, written here before, does nothing: the game keeps the first word of a slot.
+SIZE_REAR = {0x3459b82d: 0xe611c63c, 0x1c038781: 0x987e2b16, 0x9bee0758: 0x8a408e9b, 0x89c9630b: 0xbb5af0cf, 0x7f8f4e97: 0xad145442, 0x633f15f7: 0x5fb2b980, 0xe6ba1cef: 0x51791d0d, 0xd750fe1d: 0x3474e309, 0xc58a5a90: 0x26324684, 0xabf42764: 0xd716a84e, 0x50caf167: 0x6bf6556f, 0x638896e2: 0x5342a408, 0xe37716cd: 0x48db8f3a, 0xf5a93b31: 0x0fb69cf1, 0x07ebdfb6: 0x3d797876, 0x1a8104d4: 0x0e411a02, 0xbae3c59b: 0x4080fe81, 0xcc31e837: 0xe8d74f2f, 0xdf8e8ef0: 0x13ec2558, 0xf0a5b11e: 0xdd693853, 0x30f7ca29: 0x21493eee, 0xde9bf080: 0x2981dc1f, 0x9bf86b3a: 0x744c71b3, 0xc25ab7fe: 0x06221560, 0xe7aa82a1: 0x47c698a8, 0x1dc5eed7: 0x59863c27, 0xd31fd988: 0xa682d623}
+SIZE_FRONT = {0x3459b82d: 0x2b860175, 0x1c038781: 0x2a0cfe83, 0x9bee0758: 0x18095a7c, 0x89c9630b: 0x06973798, 0x7f8f4e97: 0xf470934b, 0x633f15f7: 0xd69dd7aa, 0xe6ba1cef: 0x8466b33d, 0xd750fe1d: 0xab118092, 0xc58a5a90: 0xe0f0ec50, 0xabf42764: 0x97b7d9df, 0x50caf167: 0x4df242e5, 0x638896e2: 0x777e1604, 0xe37716cd: 0xeb54fdb0, 0xf5a93b31: 0x94cd50a2, 0x07ebdfb6: 0x8697b437, 0x1a8104d4: 0xacd180aa, 0xbae3c59b: 0x2074e7ef, 0xcc31e837: 0xda285b57, 0xdf8e8ef0: 0xcbddbec2, 0xf0a5b11e: 0x65adf260, 0x30f7ca29: 0x752c0dfc, 0xde9bf080: 0x46767c4c, 0x9bf86b3a: 0x09940288, 0xc25ab7fe: 0x1bdaa715, 0xe7aa82a1: 0xe325b5a8, 0x1dc5eed7: 0xff7eee5a, 0xd31fd988: 0xc692fc83}
+BLOCKS['size_rear_test'] = {oid: (SIZE_REAR[w],) for w, oid in REAR_SIZE_IDS.items()}
 BLOCK_DROP = {'respray_ext_roof': (0xdc4ac3ff,)}
 BLOCK_ROWS = ('wheel_colour', 'wheel_finish')
 BLOCK_LABELS = {'wheel_colour': 'Wheel colour', 'wheel_finish': 'Wheel finish', 'camber': 'Suspension (camber)',
                 **{s: lab for s, lab, _a in PAINT_SLOTS}, **{s: lab for s, lab, _i in FINISH_SLOTS}, **dict(VB_SLOTS),
-                'size_rear_test': 'Rear wheel size (test)'}
-BLOCK_NAMES = {**{w ^ 0x5a5a5a5a: 'On' for w in VB_WORDS}, **{oid: '%s (second size word)' % NAME.get(w) for w, oid in REAR_SIZE_IDS.items()},
+                'size_rear_test': 'Rear wheel size'}
+BLOCK_NAMES = {**{w ^ 0x5a5a5a5a: 'On' for w in VB_WORDS}, **{oid: NAME.get(w) for w, oid in REAR_SIZE_IDS.items()},
                **{PAINT_IDS[(s, k)]: n for s, _l, _a in PAINT_SLOTS for k, n, _w in PAINTS},
                **{FINISH_IDS[(s, k)]: n for s, _l, _i in FINISH_SLOTS for k, n, _w in FINISHES}, 0xf06a7c51: 'Matte Solid', 0x6538c324: 'Ice White', 0x7da00df9: 'Comet S2 colour (name unknown)', 0xa93c3dbc: 'Gloss',
                0xa1546afc: 'Anodized', 0x95eb379f ^ 0x5a5a5a5a: 'Cambered'}
@@ -248,10 +253,28 @@ for _sl in [s for s, _l in _gm.SLOTS if s.startswith('respray_ext_')]:
             NAME[_w] = 'Color 1'
 NAME[0x184518a6] = 'Unknown (mirror option A)'
 REAR_RIMS = {int(w, 16): n for w, n in _gw.REAR_RIMS.items()}
-REAR_TYRES = {int(w, 16): n for w, n in _gw.REAR_TYRES.items()}
+# LOCAL (DB Stance Lab, 27 Dec 2026): the game's rear tyre slot holds 50 tyres, each the "_rear" twin of a front one. A rear
+# tyre a car's own lists lack was tried in game on the Vectre and works, so every car is offered all of them.
+TYRE_TYPES = (('Street', 'car', 1), ('Low profile', 'lowpro', 2), ('Track', 'track', 2), ('Race', 'race', 2), ('Rally', 'rally', 2),
+              ('Drift', 'drift', 5), ('Drag', 'drag', 2), ('Muscle', 'muscle', 2), ('Vintage', 'vintage', 2), ('Lowrider', 'lowrider', 2),
+              ('Off-road', 'offroad', 2), ('Off-road 2D', 'offroad2d', 1), ('Mud', 'mud', 1), ('Monster', 'monster', 2), ('Truck', 'truck', 1),
+              ('Dump truck', 'dump', 1), ('Tractor', 'tractor', 1), ('Quad off-road', 'quad_offroad', 5), ('Quad American', 'quad_american', 2),
+              ('Quad race', 'quad_race', 1), ('Quad buggy', 'quad_buggy', 1), ('Bike', 'motorbike', 1), ('Bike American', 'motorbike_american', 1),
+              ('Bike off-road', 'motorbike_offroad', 1), ('Bike vintage', 'motorbike_vintage', 1), ('Bicycle BMX', 'bicycle_bmx', 1),
+              ('Bicycle fat', 'bicycle_fat', 1), ('Bicycle hybrid', 'bicycle_hybrid', 1), ('Bicycle mountain', 'bicycle_mountain', 1),
+              ('Bicycle road', 'bicycle_road', 1))
+REAR_TYRES, FRONT_TYRES = {}, {}
+for _lab, _t, _c in TYRE_TYPES + (('Drag vintage', 'vdrag', 1),):
+    for _i in range(1, _c + 1):
+        _k = 'tyre_%s_%03d' % (_t, 2 if _t == 'vdrag' else _i)
+        _n = _lab if _c == 1 else '%s %d' % (_lab, _i)
+        NAME[J(_k)] = FRONT_TYRES[J(_k)] = _n
+        REAR_TYRES[J(_k + '_rear')] = _n
+NAME[J('tyre_aircraft_001')] = FRONT_TYRES[J('tyre_aircraft_001')] = 'Aircraft'
+NAME.update({0x0757f1a8: 'Street B', 0xff386b0f: 'Tractor B'})   # the same model with another front word
 FRONT_RIMS = {int(w, 16): n for w, n in _gw.FRONT_RIMS.items()}
 for _w, _n in list(REAR_RIMS.items()) + list(REAR_TYRES.items()) + list(FRONT_RIMS.items()):
-    NAME.setdefault(_w, '%s (%08x)' % (_n, _w))
+    NAME.setdefault(_w, _n if _w in REAR_TYRES else '%s (%08x)' % (_n, _w))
 for _r, _w in _gw.REAR_OF.items():
     NAME[int(_r, 16)] = 'Rear: %s' % _gw.RIM_NAMES[_w]
 REAR_GUESS = {int(r, 16): int(w, 16) for r, w in _gw.REAR_GUESS.items()}
@@ -294,6 +317,48 @@ SLOTS = SLOTS + tuple(_fit.LABELS.items())
 LABELS = dict(SLOTS)
 NOT_3D = NOT_3D + tuple(_fit.LABELS)
 NAME.update({w: _fit.name(s, v) for s, d in _fit.FIT.items() for w, v in d.items()})
+SLOTS = SLOTS + (('wheel_rim_size_front', 'Front wheel size'),)
+LABELS = dict(SLOTS)
+NOT_3D = NOT_3D + ('wheel_rim_size_front',)
+NAME.update({f: NAME[w] for w, f in SIZE_FRONT.items()})
+NAME.update({r: NAME[w] for w, r in SIZE_REAR.items()})
+# Every word the game has for these slots is recognised, offered or not: one left in the record would come first and win.
+import garagefitall as _fa
+# LOCAL (DB Stance Lab, 27 Dec 2026): a tyre's tread and sidewall surfaces are slots of their own (garagetread).
+import garagetread as _tt
+TREAD_LABELS = {'tyres_tread': 'Tire tread', 'tyres_wall': 'Tire sidewall', 'tyres_tread_rear': 'Rear tire tread', 'tyres_wall_rear': 'Rear tire sidewall'}
+SLOTS = SLOTS + tuple(TREAD_LABELS.items())
+LABELS = dict(SLOTS)
+NOT_3D = NOT_3D + tuple(TREAD_LABELS)
+for _w, _n in _tt.NAMES.items():
+    NAME.setdefault(_w, _n)
+ONE_WORD = {J(s): s for s in _fa.ALL}
+LOOSE_SLOT = {**LOOSE_SLOT, **{w: s for s, d in _fa.ALL.items() if s != 'wheel_rim_size_rear' for w in d}}
+LOOSE_SLOT.update({_w: 'tyres' for _w in (0x00fe6353, 0x0757f1a8, 0x2235db34, 0x259a7509, 0x8cc24139, 0x9372083c, 0xb3ebe131, 0xcf63d9bf, 0xf4b44ab0, 0xff386b0f)})
+LOOSE_SLOT.update({_w: 'rims_rear' for _w in (
+    0x04660d7d, 0x0f75686c, 0x12d5d7ba, 0x173ea12b, 0x23822a1e, 0x2fd03ab7, 0x364f9ac0, 0x44bfd9b3, 0x549e9722, 0x5fa697c4, 0x624f48f1, 0x6bf8b292, 0x6f876966, 0x7c6b7e2c, 0x7f2663ab,
+    0x96123bdd, 0xa68fb298, 0xaa945173, 0xaf860d53, 0xc2be1df5, 0xcd74d03d, 0xcfbb473e, 0xd1413f6d, 0xdc5375a2, 0xe36c35cb, 0xe5aa2c2b, 0xf4c1c4ed, 0xf7ec214d, 0xffe11fc2)})
+for _w, _s in LOOSE_SLOT.items():
+    if _s in ('tyres', 'rims_rear'):
+        NAME.setdefault(_w, 'Factory tires' if _s == 'tyres' else 'Factory rear wheel')
+for _s, _d in _fa.ALL.items():
+    for _w, (_v, _x) in _d.items():
+        NAME.setdefault(_w, _fit.name(_s, _v) if _s in _fit.FIT else 'Rim offset %+d cm' % round(_v * 100) if 'offset' in _s else 'Rim %d%% of the tire' % round(_v * 100))
+LOOSE_SLOT.update({_w: _s for _s, _ws in _tt.WORDS.items() for _w in _ws})
+WORDS_OF = {s: frozenset(d) for s, d in {**_fa.ALL, **_tt.WORDS}.items()}
+
+
+def first_only(ws):
+    """The game uses the first word of a fitment slot: any later one in the record does nothing."""
+    seen, out = set(), []
+    for w in ws:
+        s = next((s for s, d in WORDS_OF.items() if w in d), None)
+        if s is None or s not in seen:
+            out.append(w)
+        seen.add(s)
+    return out
+
+
 BLOCK_WORDS = {s: frozenset(w for ws in d.values() for w in ws) for s, d in BLOCKS.items()}
 
 
@@ -328,11 +393,23 @@ def _slots(mh):
                            + tuple(w for w, _n, _f in _xr.EXTRA if w not in own and w not in _oem.OEM))
         for k, d in _fit.FIT.items():
             out[k] = {'options': tuple(sorted(d, key=d.get)), 'stock': (), 'nullable': True}
+        out['wheel_rim_size_front'] = {'options': tuple(SIZE_FRONT[w] for w in SIZE_WORDS), 'stock': (), 'nullable': True}
     if 'rims' in out:
         for k, pool in (('rims_rear', REAR_ALL), ('tyres_rear', REAR_TYRES)):
             own = tuple(out[k]['options']) if k in out else ()
-            out[k] = {'options': own + tuple(w for w in pool if w not in own),
+            opts = own + tuple(w for w in pool if w not in own)
+            if k == 'tyres_rear':
+                opts = tuple(pool) + tuple(w for w in own if w not in pool)
+            out[k] = {'options': opts,
                       'stock': out[k]['stock'] if k in out else (), 'nullable': True}
+    if 'rims' in out or 'tyres' in out:   # LOCAL: every front tyre type on every car; a car's own extra words stay at the end
+        own = out.get('tyres') or {'options': (), 'stock': (), 'nullable': True}
+        out['tyres'] = dict(own, options=tuple(FRONT_TYRES) + tuple(w for w in own['options'] if w not in FRONT_TYRES))
+    if 'tyres_rear' in out and 'rims' not in out:
+        out['tyres_rear'] = dict(out['tyres_rear'], options=tuple(REAR_TYRES))
+    if 'tyres' in out:
+        for k, ws in _tt.WORDS.items():
+            out[k] = {'options': ws, 'stock': (), 'nullable': True}
     for k in ('doors_front', 'doors_rear', 'wing_l', 'wing_r'):
         if k in out and 'panel_' + k in out:
             out[k] = dict(out[k], options=tuple(w for w in out[k]['options'] if w not in PANEL_WORDS))

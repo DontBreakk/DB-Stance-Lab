@@ -42,7 +42,7 @@ elif os.name == 'nt':
     GT_DIR = Path(os.environ.get('APPDATA', '')) / 'garlic-transfer'
 else:
     GT_DIR = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'garlic-transfer'
-VERSION = '1.0.1'
+VERSION = '1.0.3'
 ENGINE_VERSION = '1.56.0'
 PORT = int(os.environ.get('STANCELAB_PORT', '7300'))
 BIND = os.environ.get('STANCELAB_HOST', '127.0.0.1')
@@ -5102,6 +5102,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, garage.mod_catalogue(models))
             except Exception as e:
                 return self._send(500, {'error': 'internal', 'detail': repr(e)[:300]})
+        if path == '/api/garage/stock':
+            try:
+                import garage
+                q = {k: v[0] for k, v in parse_qs(url.query).items()}
+                return self._send(200, {'mods': garage.stock_build(q.get('model', ''), bool(q.get('police')), q.get('variant'),
+                                                                   bool(q.get('policeSpec')), q.get('standout'))})
+            except Exception as e:
+                return self._send(400 if type(e).__name__ == 'FeatureError' else 500, {'error': 'internal', 'detail': repr(e)[:300]})
         if path == '/api/garage/partswap':
             try:
                 import garage

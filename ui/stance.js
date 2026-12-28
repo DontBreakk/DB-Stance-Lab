@@ -580,6 +580,15 @@ function carName(v, names) {
 }
 const ADD = 'add-', GIVE = 'give-';
 const givenSent = () => new Set(Object.entries(woAll().sent).filter(([k, s]) => k.startsWith(GIVE) && s._give).map(([, s]) => s._give.pid));
+// a car that isn't in the save yet shows the parts it will be written with
+const STOCK = {};
+function stockMods(a) {
+  const q = Object.fromEntries(['model', 'police', 'variant', 'policeSpec', 'standout'].filter(k => a[k]).map(k => [k, a[k] === true ? 1 : a[k]]));
+  const key = new URLSearchParams(q).toString(), m = STOCK[key] ??= {words: [], slots: {}};
+  if (!a.shared) stockAsk[key] ??= api('/api/garage/stock?' + key).then(r => { Object.assign(m, r.mods || {}); renderTree(); }).catch(() => { delete stockAsk[key]; });
+  return m;
+}
+const stockAsk = {}, stockReady = v => { const a = v._rep || v._addOf; if (a) { stockMods(a); return Promise.all(Object.values(stockAsk)); } };
 function syncAdds(g) {
   const j = woAll(), held = window.DBSL?.held || {};
   g.vehicles = (g.vehicles || []).filter(v => !v._addOf && !v._giveOf);
@@ -592,7 +601,7 @@ function syncAdds(g) {
   for (const k of keys) {
     const a = j.orders[k]?._add || j.sent[k]?._add || held[k]?._add;
     if (!a || j.sent[k]?._remove) continue;
-    g.vehicles.push({guid: k, _addOf: a, model: a.model, label: a.label, where: 'garage', spotId: a.spot, key: null, mods: {words: [], slots: {}},
+    g.vehicles.push({guid: k, _addOf: a, model: a.model, label: a.label, where: 'garage', spotId: a.spot, key: null, mods: stockMods(a),
       modEdit: true, plate: null, ownedFlag: true, nameWords: [], upgrades: {installed: []}, shareable: false, plateEdit: false});
   }
 }
@@ -629,7 +638,7 @@ function groupsOf(g) {
     const snt = sent(v.guid), stg = staged(v.guid);
     v._o ??= {model: v.model, label: v.label, mods: v.mods, modEdit: v.modEdit, plate: v.plate};
     const rep = stg._replace || snt._replace;
-    if (rep) { Object.assign(v, {model: rep.model, label: rep.label, mods: {words: [], slots: {}}, modEdit: true}); v._rep = rep; }
+    if (rep) { Object.assign(v, {model: rep.model, label: rep.label, mods: stockMods(rep), modEdit: true}); v._rep = rep; }
     else { Object.assign(v, {model: v._o.model, label: v._o.label, mods: v._o.mods, modEdit: v._o.modEdit}); delete v._rep; }
     const nm = stg._name || snt._name;
     v._name = rep || v._addOf ? {custom: null, def: v.label} : carName(nm ? {...v, nameWords: nm} : v, names);
@@ -804,4 +813,4 @@ document.addEventListener('change', e => { if (e.target.matches?.('[data-models-
 loadProject(); modelsPoll(); poll();
 
 window.DBSL = {S, api, esc, toast, staged, setStaged, renderTree, selectCar, openSpots, ADD, GIVE, garageAbout};
-window.DBSL = {...window.DBSL, sent, markSent, orders, renderWoChip, PICS};
+window.DBSL = {...window.DBSL, stockReady, sent, markSent, orders, renderWoChip, PICS};

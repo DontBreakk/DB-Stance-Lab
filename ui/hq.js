@@ -2,7 +2,7 @@
 // Adapted from expcodes' Car Editor Studio in the Garage Development Build
 import {CAL, calSig} from './calib.js';
 
-export const HQ = {state: 'idle', cars: {}, files: new Set(), data: {}, paint: {}, rimZones: {}, labelRegions: {}};
+export const HQ = {state: 'idle', cars: {}, files: new Set(), data: {}, paint: {}, rimZones: {}, labelRegions: {}, measured: null};
 export const J = s => { let h = 0; for (const ch of new TextEncoder().encode(String(s).toLowerCase())) { h = (h + ch) >>> 0; h = (h + (h << 10)) >>> 0; h = (h ^ (h >>> 6)) >>> 0; }
   h = (h + (h << 3)) >>> 0; h = (h ^ (h >>> 11)) >>> 0; return (h + (h << 15)) >>> 0; };
 const slotCat = sl => /^x_[0-9a-f]{8}$/.test(sl) ? parseInt(sl.slice(2), 16) >>> 0 : J(sl);
@@ -10,7 +10,11 @@ const RIM_CAT = 1606258253, LAYER = {P: '7ed76b9f', S: '4c440679', T: 'a16130b6'
 
 export function index() {
   if (HQ.p) return HQ.p;
-  HQ.p = fetch('mm-hq/index.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).then(j => {
+  const ms = fetch('measured.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const fw = fetch('fitwords.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const pw = fetch('paints.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  HQ.p = fetch('mm-hq/index.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).then(async j => {
+    HQ.measured = await ms; HQ.paintWords = await pw; HQ.fitWords = await fw;
     if (!j?.cars) { HQ.state = 'none'; return false; }
     Object.assign(HQ, {cars: j.cars, files: new Set(j.files || []), paint: j.paint || {}, rimZones: j.rimZones || {}, labelRegions: j.labelRegions || {}, state: 'ok'});
     return true;
@@ -69,7 +73,12 @@ function regs(d) {
   return (d.regs = {byCat, claimed, zoned, label});
 }
 const FITP = {tyre_width: 'width', tyre_size: 'radius', wheel_spacing: 'spacing', camber: 'camber', rim_offset: 'rimOffset'};
+// A spacing option carries two offsets; the second is only in its label (without one it is the same).
 function wheelFx(d, c, w) {
+  const n = /secondary offset ([-+]?[\d.]+)/.exec(String(d.parts.labels?.[String(w)] || ''));
+  return rawWheelFx(d, c, w).map(x => x.property === 'spacing' ? {...x, second: n ? +n[1] : +x.value} : x);
+}
+function rawWheelFx(d, c, w) {
   const own = d.parts.partGeometry?.[String(c)]?.[String(w)]?.effects?.wheels || [];
   if (own.length) return own.map(x => ({...x}));
   const m = /^wheels\.fitment\.(.+?)(?:_([fr]))?$/.exec(d.catGroup.get(c) || ''), pr = m && FITP[m[1]];
@@ -77,20 +86,68 @@ function wheelFx(d, c, w) {
   return n && +n[0] ? [{axle: m[2] === 'f' ? 'front' : m[2] === 'r' ? 'rear' : 'both', property: pr, value: +n[0]}] : [];
 }
 
-function fit(look, stance) {
+// What the game was measured doing (Hash Lab's Measure page, turned into ui/measured.json by its measure_import.py).
+// A curve is [[option value, how far the car really moved], ...]; past its ends it goes on at the option's own value.
+export function curveAt(c, v) {
+  if (!c?.length) return v;
+  if (v <= c[0][0]) return c[0][1] + v - c[0][0];
+  for (let i = 1; i < c.length; i++) if (v <= c[i][0]) { const [a, x] = c[i - 1], [b, y] = c[i]; return x + (y - x) * (v - a) / (b - a); }
+  return c.at(-1)[1] + v - c.at(-1)[0];
+}
+// A side effect of an option: none without a curve, no more of it past the curve's ends.
+const sideAt = (c, v) => c?.length ? curveAt(c, Math.max(c[0][0], Math.min(c.at(-1)[0], v))) : 0;
+// Where the game puts the wheels. Untouched, they are where the model has them (rest, track, camber per car if not).
+// An option counts from the bare car. Ride height also pulls the wheels in and tips them, and a spacing's second offset
+// counts on some suspensions only: known per suspension type (rigs, rigOf). Camber + leans the top in; it moves no centre.
+// size: the car's own tyre radius, width and rim radius in the game (m).
+const TWO_OFFSETS = /^(?!.*_truck$)/;       // every type seen so far but the trucks': swept, or cars that ship with a spacing word (Jugular, Riata rear)
+const secondOf = type => HQ.measured?.rigs?.[type]?.second ?? (TWO_OFFSETS.test(type) ? 1 : 0);
+// The real distance a spacing word moves a wheel on this car's axle ('f' or 'r'), in metres.
+export function spacingOf(asset, ax, word) {
+  const f = HQ.fitWords?.[String(word || '').toLowerCase()];
+  return f?.[1] === 'spacing' ? f[2] + secondOf(HQ.measured?.rigOf?.[asset]?.[ax] || '') * f[3] : 0;
+}
+// Fitment words (hex) as the game adds them up: whole-car and axle slots together.
+const wordFx = ws => ws.map(w => HQ.fitWords?.[w]).filter(f => f && f[1] !== 'rimRatio').map(([axle, property, value, second]) => ({axle, property, value, ...(second != null ? {second} : {})}));
+
+function fitMeasured(look, asset) {
+  const all = CAL.measured && HQ.measured || null, me = all?.cars?.[asset] || null;
+  if (me?.size) look.size = me.size;
+  look.sink = {f: me?.sink?.f ?? 0.008, r: me?.sink?.r ?? 0.008};
+  look.tracked = {f: me?.track?.f != null, r: me?.track?.r != null};   // the real track is known: no Flush to fender
+  const add = [];
+  for (const [ax, axle] of [['f', 'front'], ['r', 'rear']]) {
+    const type = all?.rigOf?.[asset]?.[ax] || '', own = me?.curves || {}, rig = {...all?.rigs?.[type]}, mine = p => look.fx.filter(x => x.property === p && (x.axle === axle || x.axle === 'both'));
+    const total = (p, k = 'value') => mine(p).reduce((n, x) => n + (+x[k] || 0), 0), ride = look.words[ax], cam = total('camber');
+    for (const k of ['ride', 'rideShift', 'rideLean', 'camberShift']) if (own[k]?.[ax]?.length) rig[k] = own[k][ax];   // a car measured on its own: its own curves
+    const fore = own.rideFore?.[ax] || rig.rideFore?.[ax];
+    const h = (me?.rest?.[ax] ?? CAL.rideOffset / 100) + curveAt(rig.ride, ride);
+    if (h) look.fit[ax].rideHeight = h; else delete look.fit[ax].rideHeight;
+    add.push({axle, property: 'fore', value: sideAt(fore, ride)}, {axle, property: 'camber', value: cam}, {axle, property: 'camberShift', value: sideAt(rig.camberShift, cam)},
+      {axle, property: 'lean', value: (me?.camber?.[ax] || 0) + sideAt(rig.rideLean, ride)},
+      {axle, property: 'spacing', value: total('spacing') + secondOf(type) * total('spacing', 'second') + sideAt(rig.rideShift, ride) + (me?.track?.[ax] || 0)});
+  }
+  look.fx = [...look.fx.filter(x => x.property !== 'camber' && x.property !== 'spacing'), ...add];
+}
+
+function fit(look, stance, asset, fitWords) {
   const fitOf = ax => { const o = {}; for (const pr of ['rideHeight', 'camber', 'spacing', 'rimOffset', 'width', 'radius']) {
-    const w = look.wheels[`${ax}:${pr}`] || look.wheels[`both:${pr}`]; if (w && Number.isFinite(+w.v)) o[pr] = +w.v - (+w.f || 0); } return o; };
+    const w = look.wheels[`${ax}:${pr}`] || look.wheels[`both:${pr}`]; if (w && Number.isFinite(+w.v)) o[pr] = +w.v; } return o; };   // options count from the bare car, not from its factory set
   look.fit = {f: fitOf('front'), r: fitOf('rear')};
   look.fx = Object.values(look.wheelFx || {}).flat().filter(x => x.property !== 'rideHeight');
+  const byWord = !!(fitWords && HQ.fitWords);
+  if (byWord) look.fx = [...look.fx.filter(x => x.property === 'rimRatio'), ...wordFx(fitWords)];
   if (stance) for (const [ax, axle] of [['f', 'front'], ['r', 'rear']]) {
     const s = stance[ax] || {};
     if (s.h) look.fit[ax].rideHeight = (look.fit[ax].rideHeight || 0) + s.h / 100;
-    if (s.c) look.fx.push({axle, property: 'camber', value: s.c * Math.PI / 180});
-    if (s.t) look.fx.push({axle, property: 'spacing', value: s.t / 100});
-    if (s.w) look.fx.push({axle, property: 'width', value: s.w / 100});
-    if (s.p) look.fx.push({axle, property: 'radius', value: s.p / 100});
+    if (s.c && !byWord) look.fx.push({axle, property: 'camber', value: s.c * Math.PI / 180});
+    if (s.t && !byWord) look.fx.push({axle, property: 'spacing', value: s.t / 100});
+    if (s.w && !byWord) look.fx.push({axle, property: 'width', value: s.w / 100});
+    if (s.p && !byWord) look.fx.push({axle, property: 'radius', value: s.p / 100});
   }
-  for (const ax of ['f', 'r']) { const h = (look.fit[ax].rideHeight || 0) * CAL.rideScale + CAL.rideOffset / 100; if (h) look.fit[ax].rideHeight = h; else delete look.fit[ax].rideHeight; }
+  look.words = {f: look.fit.f.rideHeight || 0, r: look.fit.r.rideHeight || 0};
+  for (const ax of ['f', 'r']) { const h = look.words[ax] * CAL.rideScale + CAL.rideOffset / 100; if (h) look.fit[ax].rideHeight = h; else delete look.fit[ax].rideHeight; }
+  fitMeasured(look, asset);
 }
 
 const SMOKE = p => { const v = Math.round(255 * (1 - p)).toString(16).padStart(2, '0'); return v + v + v; };
@@ -110,7 +167,7 @@ function lampTints(ws) {
   return Object.keys(t).length ? t : null;
 }
 
-function lookOf(d, ws, asset, {paint, stance}) {
+function lookOf(d, ws, asset, {paint, stance, fitWords}) {
   const geo = d.parts.partGeometry || {}, labels = d.parts.labels || {}, R = regs(d);
   const look = {zones: {}, partZones: {}, regions: {}, colours: {}, finishes: {}, meshPaint: {}, meshKeys: {}, wheels: {}, wheelFx: {}, decals: [], rim: null, rimR: null};
   const catRegions = c => R.byCat.get(String(c)) || (HQ.labelRegions?.[R.label.get(c >>> 0)] || []).filter(r => R.zoned.has(r) && !R.claimed.has(r));
@@ -154,8 +211,14 @@ function lookOf(d, ws, asset, {paint, stance}) {
   const fp = HQ.paint?.[asset] || {};
   for (const [k, h] of Object.entries(fp)) if (h && LAYER[k]) look.colours[LAYER[k]] = h;
   look.factoryP = fp.P || 'c8c8c8';
+  // the paint this car really has: its own colour words, one per layer, go over the catalogue's
+  for (const k of ['P', 'S', 'T']) for (const w of ws) {
+    const h = HQ.paintWords?.[k]?.[(w >>> 0).toString(16).padStart(8, '0')];
+    if (h) { look.colours[LAYER[k]] = h; if (k === 'P') look.factoryP = h; } else if (h === '' && k === 'P') look.paintUnknown = true;
+  }
   const pt = typeof paint === 'string' ? {P: paint} : paint || {}, hx = h => /^#[0-9a-f]{6}$/i.test(h || '') ? h.slice(1).toLowerCase() : null;
   look.colours[LAYER.P] = hx(pt.P) || look.factoryP;
+  if (hx(pt.P)) look.paintUnknown = false;
   for (const k of ['S', 'T']) if (hx(pt[k])) look.colours[LAYER[k]] = hx(pt[k]);
   for (const k of ['P', 'S', 'T']) if (pt['f' + k]) look.finishes[LAYER[k]] = pt['f' + k];
   if (pt.wheel) { if (hx(pt.wheel.hex)) look.colours['1'] = hx(pt.wheel.hex); if (pt.wheel.fin) look.finishes['1'] = pt.wheel.fin; }
@@ -165,12 +228,39 @@ function lookOf(d, ws, asset, {paint, stance}) {
   look.coats = {}; look.specs = {};
   const lt = lampTints(ws);
   if (lt) look.tints = lt;
-  fit(look, stance);
+  fit(look, stance, asset, fitWords);
   look.rimZones = HQ.rimZones || {};
   return look;
 }
 
 const DUALLY = new Set(['bison3800', 'moocher', 'sandkingxt', 'spritz']);
+// Every tyre option's model. The pack lists each option on some cars only (rear ones on 8), but the models are the same for all.
+const TYRE_OF = new Map(`
+00fe6353:8f300c2a881cc669 0236e661:7028ef421858da5e 05381cfe:6937a08744b8f977 0757f1a8:a3069eb28439eda1 080cd216:927651a2128a1bd0
+13aa41ed:192a9641dbbb4b2e 13e7e71f:a9f00fbc2d8659e3 14d06071:fd9c673d0ad7e0c5 14e82164:2b90d9a509799567 167b6d07:fe4641d57de9ea33
+168c3d09:8956b2b285f4bd9a 16d23a84:c4c57efa06d2b994 16dd61c7:813e1d9422f4ec3c 18c4f848:458156af959e49bd 1b521fa9:afe8494c1f9e08ff
+1be30c6f:7a0675574aafab5e 1c882215:73ef9a77bf639ef1 2235db34:8f300c2a881cc669 2346dfe9:2c9d010de889dbe4 259a7509:8f300c2a881cc669
+273dd8e8:8cafc4a631989969 27d5569e:6937a08744b8f977 2840bfbc:0c38cc2a9a2eb864 285acc1b:a3069eb28439eda1 2de5c4d0:eb17e02b5efc01c3
+2ef6707a:be0b1376eb18dfab 33ab00cf:b4377eaab6d4ccfa 33bc8b03:0cf2371ea2a1145b 35864086:871561dea17fb8ce 3e90c29f:1441546ba88d9f03
+3fc4f01e:8fe6b6e52885b85b 4046e992:0b2eec11cde3652a 421e1400:e4919d3a04d61c00 49bf89e1:dfae0ab943cdae66 4b2d01f0:0cf2371ea2a1145b
+4debbe5c:7c0907803a034867 501cf2ca:f631ce94e0c1c336 54fc39bc:7028ef421858da5e 56544852:a3069eb28439eda1 56da48e9:8f300c2a881cc669
+592c0f9a:ce8d9e358a02305b 5bf4a4d8:be0b1376eb18dfab 5cd57743:be0e38db2ad691d1 63f59c43:2b90d9a509799567 64063b63:fd9c673d0ad7e0c5
+667ae70e:570c73de4b577c7b 6abd5811:be0e38db2ad691d1 6b18069a:5cc45703a9bbc87b 6d37131e:a2901495a6366abd 72a04668:afe8494c1f9e08ff
+786b0099:d4f9f7260cb34943 79ca7716:04c39852aac5cc5d 7edd9473:570c73de4b577c7b 7ef47217:c9bf00018a07e921 8705f01c:8956b2b285f4bd9a
+89ff78f6:f5a19c3c088eafd7 8cc24139:7a2831ce38fc310b 8d7c31b0:a9f00fbc2d8659e3 8f161808:7015fa356f2395bc 93184c07:782647e978502471
+9372083c:8f300c2a881cc669 949020c4:0b2eec11cde3652a 982f17ac:c9bf00018a07e921 99efa6cc:0c38cc2a9a2eb864 9bd3b884:a268a31fb0e131e9
+9cd63c42:ff04f2c965ba49ec 9fdfdd32:f940187d50b15f69 a240ea58:8fe6b6e52885b85b a27f0d4b:f347a7dba40ca532 a2d9c794:7015fa356f2395bc
+a311c6dd:f940187d50b15f69 a33ba191:8cafc4a631989969 a70104d4:813e1d9422f4ec3c a75ce792:73ef9a77bf639ef1 ad43cd58:f631ce94e0c1c336
+ad823d7d:fe4641d57de9ea33 b10ff1e2:7a0675574aafab5e b20561ac:d4f9f7260cb34943 b2144570:a268a31fb0e131e9 b3445731:ce8d9e358a02305b
+b3ebe131:a268a31fb0e131e9 ba16a6c8:ff04f2c965ba49ec bdffb90d:a2901495a6366abd c2a89517:5cc45703a9bbc87b c50b83f2:7c0907803a034867
+c81d4e5b:1d9dd2075aa89af7 cab2980b:0475f183c3178f84 cb364a52:7a2831ce38fc310b cdcea2ce:eb17e02b5efc01c3 cf63d9bf:8f300c2a881cc669
+d2059629:7c7b2aab74ed6342 d2d6d515:dfae0ab943cdae66 d3688fd7:1441546ba88d9f03 d651eac4:f5a19c3c088eafd7 d6665449:871561dea17fb8ce
+d79b0f83:2c9d010de889dbe4 dc9945b2:458156af959e49bd dd204bd3:e4919d3a04d61c00 dffb3865:7c7b2aab74ed6342 e00aa295:04c39852aac5cc5d
+e03b3294:0475f183c3178f84 e03cd06b:f347a7dba40ca532 e0560e62:c4c57efa06d2b994 e75ef7af:927651a2128a1bd0 ef62ccb8:782647e978502471
+eff6a109:b4377eaab6d4ccfa f4b44ab0:8f300c2a881cc669 f5321b37:192a9641dbbb4b2e f9d1c0bf:1d9dd2075aa89af7 fedf09e7:8f300c2a881cc669
+ff386b0f:458156af959e49bd`.trim().split(/\s+/).map(x => x.split(':')).map(([w, a]) => [parseInt(w, 16) >>> 0, 'tyre_' + a]));
+const BICYCLE = new Set([0x13aa41ed, 0x6d37131e, 0xe75ef7af, 0x35864086, 0xb3445731].map(w => TYRE_OF.get(w)));
+const OFFROAD = new Set([0x9fdfdd32, 0x14d06071, 0xa70104d4, 0x33ab00cf].map(w => TYRE_OF.get(w)));   // tyres with a taller sidewall in the game
 const TRUCK_RIMS = new Set(Array.from({length: 14}, (_, i) => J(`rim_truck_${String(i + 1).padStart(3, '0')}`)));
 export function spec(asset, d, ws, opts = {}) {
   const geo = d.parts.partGeometry || {}, pieces = [], hidden = [], missing = [];
@@ -181,13 +271,40 @@ export function spec(asset, d, ws, opts = {}) {
     for (const p of e.pieces || []) { const s = src(p.asset); if (s) pieces.push({src: s, mount: p.mount, matrix: p.matrix || null, asset: p.asset, parentMount: p.parentMount || null}); else missing.push(p.asset); }
     hidden.push(...(e.hide || []));
   }
+  // A tyre this car has no entry for: any of its tyre entries tells where one goes. The rear slot's own goes over the rear wheels.
+  const isTy = p => p.asset.startsWith('tyre_');
+  const seat = [...Object.values(geo[String(J('tyres'))] || {}), ...Object.values(geo[String(J('tyres_rear'))] || {})].filter(e => e.pieces?.some(isTy));
+  const put = (w, rear) => {
+    const a = TYRE_OF.get(w), s = a && src(a); if (!s) return;
+    const at = new Map(seat.flatMap(e => e.pieces.filter(isTy)).map(p => [p.mount, p]));
+    // a few cars have no tyre entry at all: a plain seat, the wheel fit sizes the tyre anyway
+    if (!at.size) for (const [m, s] of [['wheel_lf', 1], ['wheel_rf', -1], ['wheel_lr', 1], ['wheel_rr', -1]]) at.set(m, {mount: m, matrix: [0.45 * s, 0, 0, 0, 0, 0.6125, 0, 0, 0, 0, 0.6125 * s, 0, 0, 0, 0, 1]});
+    for (const [mount, p] of at) {
+      if (rear !== /_[lr]r$/.test(mount) && rear) continue;
+      if (!rear && pieces.some(q => q.mount === mount && isTy(q))) continue;
+      for (let i = pieces.length - 1; i >= 0; i--) if (pieces[i].mount === mount && isTy(pieces[i])) pieces.splice(i, 1);
+      pieces.push({src: s, mount, matrix: p.matrix || null, asset: a, parentMount: p.parentMount || null});
+      if (!hidden.includes(`${mount}_stock_tyre`)) hidden.push(`${mount}_stock_tyre`);
+    }
+  };
+  const own = String(J('tyres'));
+  if (opts.tyre != null && !geo[own]?.[String(opts.tyre)] && opts.tyre !== Number(d.opts.factory?.[own])) put(opts.tyre, false);
+  if (opts.tyreRear != null) put(opts.tyreRear, true);
   const look = lookOf(d, ws, asset, opts);
-  const ts = pieces.filter(p => /^tyre_/.test(p.asset) && p.matrix).map(p => Math.hypot(p.matrix[4], p.matrix[5], p.matrix[6]));
-  if (ts.length) look.tyreScale = ts.reduce((a, b) => a + b, 0) / ts.length;
-  if (opts.rearSize != null) {
-    const rr = (d.parts.partGeometry?.[String(J('wheel_rim_size'))]?.[String(opts.rearSize)]?.effects?.wheels || []).find(x => x.property === 'rimRatio');
-    if (rr) { for (const x of look.fx) if (x.property === 'rimRatio' && x.axle === 'both') x.axle = 'front'; look.fx.push({...rr, axle: 'rear'}); }
-  }
+  for (const [k, f] of Object.entries(opts.surf || {})) if (HQ.files.has(f)) (look.surf ||= {})[k] = f;
+  // The rim: the axle's own size word, else the whole car's, else the car's own, as a share of the tyre radius, less what the tyre
+  // takes: 0.05 road, 0.10 off-road, 0 bicycle (177 vehicles, 27 Dec 2026). A car measured at 0 keeps its whole ratio (owner's Tempesta).
+  if (opts.fitWords && HQ.fitWords) {
+    look.fx = look.fx.filter(x => x.property !== 'rimRatio');
+    const size = axle => opts.fitWords.map(w => HQ.fitWords[w]).find(f => f?.[1] === 'rimRatio' && f[0] === axle)?.[2];
+    for (const [axle, tyre] of [['front', opts.tyre], ['rear', opts.tyreRear ?? opts.tyre]]) {
+      const v = size(axle) ?? size('both');
+      const me = CAL.measured && HQ.measured?.cars?.[asset], asset_ = TYRE_OF.get(tyre);
+      const less = me?.rimLess?.[axle[0]] === 0 || BICYCLE.has(asset_) ? 0 : OFFROAD.has(asset_) ? 0.1 : 0.05;
+      if (v) look.fx.push({axle, property: 'rimRatio', value: v - less});
+      else if (me?.size && less) look.fx.push({axle, property: 'rimRatioDelta', value: -less});
+    }
+  } else if (look.fx.some(x => x.property === 'rimRatio' && x.axle === 'both')) look.fx.push({axle: 'both', property: 'rimRatioDelta', value: -0.05});
   const fac = d.opts.factory || {}, front = look.rim != null && look.rim !== Number(fac[String(RIM_CAT)]) ? look.rim : null;
   const rear = opts.rimRear != null ? opts.rimRear : front;
   const addRim = (w, corners, flip = false) => { if (!HQ.files.has(`rim_${w}.glb`)) { missing.push(`rim_${w}`); return; }
@@ -197,6 +314,6 @@ export function spec(asset, d, ws, opts = {}) {
   else if (rear != null) addRim(rear, ['lr', 'rr'], !!opts.rimRearFlip && opts.rimRear != null);
   const sig = pieces.map(p => `${p.asset}@${p.mount}`).join(',') + '|h:' + hidden.join(',')
     + '|d:' + look.decals.map(x => x.asset).join(',') + '|r:' + (look.rim ?? '') + '/' + (rear ?? '') + (opts.rimRearFlip ? 'f' : '');
-  return {body: {url: `mm-hq/${asset}.glb`, meshopt: true}, pieces, hidden, look, missing, sig, fsig: JSON.stringify(look.fit) + JSON.stringify(look.fx) + calSig(),
+  return {body: {url: `mm-hq/${asset}.glb`, meshopt: true}, pieces, hidden, look, missing, sig, fsig: JSON.stringify(look.fit) + JSON.stringify(look.fx) + JSON.stringify(look.sink || 0) + calSig(),
     lsig: ws.join('.') + '|' + JSON.stringify(look.colours)};
 }

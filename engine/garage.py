@@ -893,6 +893,7 @@ def _check_mods(mh, pairs, force=False):
 def _slot_words(mh, words):
     out = {}
     other = _swap_slot_of()
+    words = gmods.first_only(words)
     for slot, d in gmods.slots(mh).items():
         opts = set(d['options'])
         if slot in gmods.RIM_ZONE:
@@ -902,11 +903,6 @@ def _slot_words(mh, words):
         blk = gmods.BLOCK_WORDS.get(slot, ())
         plain = [w for w in words if w not in blk and (w in opts or gmods.LOOSE_SLOT.get(w) == slot or other.get(w) == slot)]
         out[slot] = plain if plain and slot in gmods.BLOCKS else plain + gmods.block_of(slot, words)
-    if 'size_rear_test' in out:
-        sizes = [w for w in words if w in gmods.REAR_SIZE_IDS]
-        if 'wheel_rim_size' in out:
-            out['wheel_rim_size'] = [w for w in out['wheel_rim_size'] if w not in gmods.REAR_SIZE_IDS] + sizes[:1]
-        out['size_rear_test'] = [gmods.REAR_SIZE_IDS[sizes[1]]] if len(sizes) > 1 else []
     return out
 
 
@@ -957,7 +953,7 @@ def _car_mods(v, recs, cars=None):
 
 
 def _mod_changes(st, want):
-    words = list(st['words'])
+    words = gmods.first_only(st['words'])   # a later word of a fitment slot never counts: leave none behind
     remove, add, changes = [], [], []
     # Ride slots go last, and a stack is appended at the end of the word list, as in the Vectre test that worked in game
     # (19 Dec 2026: whole -4 kept in place, front -4 -2 and rear -4 appended last).
@@ -1352,6 +1348,27 @@ def _mod_catalogue(mh):
             for sl, d in gmods.slots(mh).items()]
 
 
+def stock_build(model, police=False, variant=None, spec=False, preset=None):
+    """What an added car gets before any change: the parts of the record written for it. None when the game builds it itself."""
+    mh = _hexid(model, 'bad_request')
+    if mh in HELD_BACK or mh not in MODELS:
+        return None
+    if preset:
+        recipe = standout.recipe(mh, _hexid(preset, 'bad_request'))
+        d = _standout_build(mh, _hexid(preset, 'bad_request'), recipe) if recipe is not None else None
+    elif police or variant:
+        d = _police_build(mh, _hexid(variant, 'bad_request') if variant else None)
+    elif _record_mode({'model': mh, 'edition': False, 'record': 'donor' if spec else 'auto'}) == 'donor':
+        d = _donor(mh, False)
+    else:
+        d = None
+    if d is None:
+        return None
+    words = [w for w in _build_words(d) if w not in TRACKER_WORDS]
+    slots = {sl: {'part': fl.hexid(ws[0]) if ws else None, 'item': None, 'locked': False} for sl, ws in _slot_words(mh, words).items()}
+    return {'words': [fl.hexid(w) for w in words], 'slots': slots}
+
+
 def mod_catalogue(models):
     out, names, groups, cfgs = {}, {}, {}, {}
     for x in models:
@@ -1363,6 +1380,8 @@ def mod_catalogue(models):
             cfgs[fl.hexid(mh)] = {str(n): c for n, c in gmods.configs(mh).items()}
         if gmods.slots(mh):
             out[fl.hexid(mh)] = _mod_catalogue(mh)
+            if 'rims' in gmods.slots(mh) or 'tyres' in gmods.slots(mh):
+                names.update({fl.hexid(w): gmods.NAME[w] for w, sl in gmods.LOOSE_SLOT.items() if (sl in gmods.WORDS_OF or sl in ('tyres', 'rims_rear')) and w in gmods.NAME})
             for d in gmods.slots(mh).values():
                 for w in d['options']:
                     if w in gmods.NAME:
@@ -1378,6 +1397,8 @@ def mod_catalogue(models):
             'models': out, 'names': names, 'groups': groups, 'configs': cfgs, 'hiddenNote': gmods.HIDDEN_NOTE,
             'rimPaint': {fl.hexid(w): x for w, x in gmods.RIM_PAINT.items()},
             'palette': [[n, hx] for n, hx, _w in __import__('garagerimpaint').COLOURS if hx],
+            'treads': {fl.hexid(w): [x and fl.hexid(x) for x in o] for w, o in __import__('garagetread').OF.items()},
+            'treadFiles': {fl.hexid(w): f for w, f in __import__('garagetread').FILES.items()},
             'oem': {fl.hexid(w): car for w, (car, _l) in __import__('garageoem').OEM.items()}}
 
 

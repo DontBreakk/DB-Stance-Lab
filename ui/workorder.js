@@ -22,9 +22,11 @@ const QTY = {rims_rear: 2, size_rear_test: 2, tyres_rear: 2, wheel_colour: 4, wh
   calipers: 2, calipers_rear: 2, brakediscs: 2, brakediscs_rear: 2, mirrors: 2, respray_ext_mirrors: 2, light_tint_front: 2,
   light_tint_rear: 2, lights_front: 2, plate_front_rear: 2, plate_base: 2, skirt_splitter: 2, sidesteps: 2, x_b32aea33: 2,
   respray_eng_exh_tips: 2, wing_l: 1, wing_r: 1, ride_height: 4, ride_height_front: 2, ride_height_rear: 2,
-  wheel_camber: 4, wheel_camber_front: 2, wheel_camber_rear: 2, wheel_spacing: 4, wheel_spacing_front: 2, wheel_spacing_rear: 2};
+  wheel_camber: 4, wheel_camber_front: 2, wheel_camber_rear: 2, wheel_spacing: 4, wheel_spacing_front: 2, wheel_spacing_rear: 2,
+  wheel_rim_offset: 4, wheel_rim_offset_front: 2, wheel_rim_offset_rear: 2};
 const WHEEL = {rims: ['rims_rear', 'Wheels', 'Front wheels'], wheel_rim_size: ['size_rear_test', 'Wheel size', 'Front wheel size'],
   tyres: ['tyres_rear', 'Tires', 'Front tires']};
+const TREAD = {tyres: ['tyres_tread', 'tyres_wall'], tyres_rear: ['tyres_tread_rear', 'tyres_wall_rear']};   // a tyre brings its own; another one picked gets its own line
 const REAR_NAME = {rims_rear: 'Rear wheels', size_rear_test: 'Rear wheel size', tyres_rear: 'Rear tires'};
 const PAIRS = [['wing_l', 'wing_r', 'Fenders'], ['calipers', 'calipers_rear', 'Brake calipers'], ['brakediscs', 'brakediscs_rear', 'Brake discs'],
   ['seat_lf', 'seat_rf', 'Seats']];
@@ -37,7 +39,7 @@ const GARAGE = {_name: w => [`Phone name: ${nameText(w)}`, 1], _plate: p => [`Pl
 const realKeys = o => Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_')));
 function lines(v, c, s) {
   const fin = sl => sl in s ? s[sl] : was(v, sl), out = [], done = new Set();
-  const line = (sls, label, qty) => out.push({sls, qty, cat: tabOf(sls[0]), desc: `${label}: ${nameWith(c, sls[0], s[sls[0]])}`,
+  const line = (sls, label, qty) => out.push({sls, qty, cat: tabOf(sls[0]), desc: `${label}: ${nameWith(c, sls[0], s[sls[0]]).replace(/^(Rim offset|Tire width|Profile|Camber|Track) (?=[-+\d])/, '')}`,
     from: nameWith(c, sls[0], was(v, sls[0])), id: v.guid + '|' + sls.join(',')});
   for (const [a, b, label] of PAIRS) {
     if (a in s && b in s && nameWith(c, a, s[a]) === nameWith(c, b, s[b])) { line([a, b], label, (QTY[a] || 1) + (QTY[b] || 1)); done.add(a); done.add(b); }
@@ -52,12 +54,19 @@ function lines(v, c, s) {
     const txt = get => `${kind('colour', get)} · ${kind('finish', get)}`;
     out.push({sls: rz, qty: 4, cat: 'Wheels', desc: `Wheel paint: ${txt(fin)}`, from: txt(sl => was(v, sl)), id: v.guid + '|' + rz.join(',')});
     rz.forEach(sl => done.add(sl)); }
+  const extra = {};
+  for (const [t, two] of Object.entries(TREAD)) {
+    const own = c?.treads?.[s[t]], comes = two.filter((x, i) => x in s && t in s && s[x] === (own?.[i] ?? null));
+    if (t in s) extra[t] = comes;
+    for (const x of two) { if (x in s && !comes.includes(x)) { const all = t === 'tyres' && fin('tyres_rear') == null && fin(TREAD.tyres_rear[two.indexOf(x)]) == null, l = labelWith(c, x);
+      line([x], t === 'tyres' && !all ? 'Front ' + l.toLowerCase() : l, all ? 4 : 2); } done.add(x); }
+  }
   for (const sl of Object.keys(s)) {
     if (done.has(sl)) continue;
     if (GARAGE[sl]) { const [label, qty] = GARAGE[sl](s[sl]); out.push({sls: [sl], qty, cat: 'Garage', desc: label, from: '', id: v.guid + '|' + sl}); continue; }
     if (sl === '_stance') continue;
-    if (WHEEL[sl]) { const [rear, both, front] = WHEEL[sl], match = fin(rear) == null; line([sl], match ? both : front, match ? 4 : 2); continue; }
-    if (REAR_NAME[sl]) { line([sl], REAR_NAME[sl], 2); continue; }
+    if (WHEEL[sl]) { const [rear, both, front] = WHEEL[sl], match = fin(rear) == null; line([sl, ...extra[sl] || []], match ? both : front, match ? 4 : 2); continue; }
+    if (REAR_NAME[sl]) { line([sl, ...extra[sl] || []], REAR_NAME[sl], 2); continue; }
     line([sl], labelWith(c, sl), QTY[sl] || 1);
   }
   return out.sort((x, y) => TAB_ORDER.indexOf(x.cat) - TAB_ORDER.indexOf(y.cat));
