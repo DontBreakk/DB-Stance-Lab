@@ -2235,7 +2235,7 @@ def _car_drives(v, recs, cars=None):
 def _drive_catalogue(mh):
     ws = gdr.choices(mh)
     return [{'slot': DRIVE_SLOT, 'hash': '', 'label': 'Drivetrain', 'stock': [], 'options': [fl.hexid(w) for w in ws], 'nullable': True,
-             'new': False, 'model3d': False, 'hidden': False, 'tab': 'tuning', 'sect': 'Drivetrain', 'untested': True,
+             'new': False, 'model3d': False, 'hidden': False, 'tab': 'tuning', 'sect': 'Drivetrain', 'untested': True, 'far': [fl.hexid(w) for w in gdr.poor(mh)],
              'stockName': 'Stock (%s)' % gdr.split(mh)}] if ws else []
 
 

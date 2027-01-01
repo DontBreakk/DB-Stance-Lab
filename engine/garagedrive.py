@@ -5,7 +5,7 @@
 It is not a part. The u32 at offset 20 of a vehicle record, after the spec at 16, names the game handling the car uses: normally
 its own, whose id is the model's hash. A split is therefore one of the game's complete handling sets: weight, engine, gearing,
 grip and brakes of that set come with it. Looks and parts stay. The game has 7 bands of splits; a car is offered the closest set
-in each, none when even that is another kind of car. The Garage Development Build tested one car (a Sugoi on its rally version's
+in each, and a poor match only where it would have no rear-, all- or front-wheel drive at all. The Garage Development Build tested one car (a Sugoi on its rally version's
 set) on a PC and a PS5. Nothing else is tested, an Xbox included.
 
 SETS: {handling: (base model, its own name or None, then FIELDS)}: share, brakes and grip to the front in thousandths, mass kg,
@@ -23,7 +23,7 @@ ELECTRIC = frozenset({'neon', 'raiden', 'vivanite'})      # these only swap amon
 # the steps offered, by the share of the drive that goes to the front: rear-wheel drive, five of all-wheel drive (one more
 # for the electric cars) and front-wheel drive. Each step is the closest set the game has in its band
 BANDS = ((0, 0), (100, 100), (150, 150), (200, 200), (220, 240), (300, 330), (350, 370), (400, 425), (450, 480), (500, 500), (700, 700), (1000, 1000))
-LIMIT = 1.2                     # a set further than this from the car's own is not offered (distance below)
+LIMIT = 1.2                     # a set further than this from the car's own is a poor match (distance below): see choices()
 SETS = {
     0x8777ee43: ('akane', None, 1000, 1295, 230, 228, 360, 550, 0, 125, -135, 10, 630, 500),
     0xfdaebf27: ('aleutian', None, 500, 2550, 450, 230, 360, 440, 310, 150, -165, 10, 610, 484),
@@ -243,17 +243,31 @@ def fits(mh, word):
 
 def choices(mh):
     """The sets offered for a model, the drive going from the rear to the front: for each band of BANDS but the one of its
-    own drive the closest set, none when that is further than LIMIT."""
+    own drive the closest set, when it is within LIMIT. LOCAL (DB Stance Lab, owner 1 Jan 2027): a car left without rear-,
+    all- or front-wheel drive that way still gets the closest set there is for it; poor() names those."""
     if mh not in OWN:
         return []
-    own, out = OWN[mh], []
+    own, out, far = OWN[mh], [], {}
     for lo, hi in BANDS:
         if lo <= own['share'] <= hi:
             continue
         near = min(((distance(own, info(w)), w) for w, x in SETS.items() if lo <= x[2] <= hi and fits(mh, w)), default=None)
         if near and near[0] <= LIMIT:
             out.append(near[1])
-    return out
+        elif near:
+            k = kind(SETS[near[1]][2])
+            far[k] = min(far.get(k, near), near)
+    have = {kind(own['share'])} | {kind(SETS[w][2]) for w in out}
+    return sorted(out + [w for k, (_d, w) in far.items() if k not in have], key=lambda w: SETS[w][2])
+
+
+def kind(share):
+    return 'RWD' if share == 0 else 'FWD' if share == 1000 else 'AWD'
+
+
+def poor(mh):
+    """Those of choices() that are another kind of car: offered with a warning."""
+    return [w for w in choices(mh) if distance(OWN[mh], info(w)) > LIMIT]
 
 
 def say(word):

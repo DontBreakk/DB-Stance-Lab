@@ -825,6 +825,7 @@ function stagesHtml() {
 // The drive a set gives, 0 (rear) to 100 (front), from its name.
 const shareOf = n => /RWD/.test(n) ? 0 : /FWD/.test(n) ? 100 : +(/AWD ([\d.]+)%/.exec(n) || [])[1];
 const driveSets = () => opts('drivetrain').map(w => ({w, s: shareOf(nameOf('drivetrain', w))})).filter(x => x.s >= 0).sort((a, b) => a.s - b.s);
+const drivePoor = w => w != null && !!slotInfo('drivetrain')?.far?.includes(w);   // another kind of car: offered with a warning
 const driveKind = s => s === 0 ? 'rwd' : s === 100 ? 'fwd' : 'awd';
 const driveNums = w => { const m = /like the (.+): ([\d,]+) kg, ([\d,]+) Nm, (\d+)/.exec(M.cat.fx[w ?? String(M.car.model).toLowerCase()] || ''); return m && {from: m[1], n: m.slice(2).map(x => +x.replace(/,/g, ''))}; };
 const AXLES3 = k => `<svg viewBox="0 0 40 58" aria-hidden="true"><path d="M20 12v34M8 12h24M8 46h24"/>${[[4, 5, 'f'], [32, 5, 'f'], [4, 39, 'r'], [32, 39, 'r']].map(([x, y, a]) => `<rect x="${x}" y="${y}" width="5" height="14" rx="2" class="${k === 'awd' || k[0] === a ? 'go' : ''}"/>`).join('')}</svg>`;
@@ -833,15 +834,17 @@ function driveInfo() {
   if (w == null) return '<p class="stg-fx">The car’s own handling</p>';
   if (!a || !b) return '';
   return `<div class="drv-n">${['Weight', 'Torque', 'Top speed'].map((l, i) => { const p = Math.round((b.n[i] / a.n[i] - 1) * 100); return `<div><span>${l}</span><b class="${i && p ? p > 0 ? 'up' : 'dn' : ''}">${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p)}%</b><small>${b.n[i].toLocaleString('en-US')} ${['kg', 'Nm', 'km/h'][i]}</small></div>`; }).join('')}</div>
-    <p class="stg-fx">Handling from the ${esc(b.from)}. <em class="exp">Experimental</em> tried in game on one other car only.</p>`;
+    <p class="stg-fx">Handling from the ${esc(b.from)}. <em class="exp">Experimental</em> tried in game on one other car only.</p>${drivePoor(w) ? '<p class="drv-w"><b>Poor match.</b> That is a very different vehicle, so this one may drive badly or sit at another height.</p>' : ''}`;
 }
+const driveNone = t => `<section class="axle drv"><h4><span${tip('driveType')}>Drive type</span></h4><p class="dim">${t}</p></section>`;
 function driveHtml() {
-  if (!slotInfo('drivetrain')) return '';
+  if (!slotInfo('drivetrain')) return ownKind() === 'Bike' ? '' : driveNone('Not available: the game has no other handling that fits this vehicle.');
+  if (!M.car.mods?.slots?.drivetrain) return driveNone('Not available for this car: it is a special version (an edition or police car) or it isn’t parked in a garage.');
   const all = driveSets(); if (all.length < 2) return '';
   const now = all.find(x => x.w === cur('drivetrain')) || all.find(x => x.w == null), k = driveKind(now.s), own = driveKind(all.find(x => x.w == null)?.s ?? -1), awd = all.filter(x => driveKind(x.s) === 'awd');
   return `<section class="axle drv${'drivetrain' in M.draft ? ' changed' : ''}"><h4><span${tip('driveType')}>Drive type</span></h4>
-    <div class="drv-b" role="group" aria-label="Drive type">${[['rwd', 'RWD', 'Rear'], ['awd', 'AWD', 'All four'], ['fwd', 'FWD', 'Front']].map(([t, l, sub]) => { const ok = all.some(x => driveKind(x.s) === t);
-      return `<button data-drv="${t}" class="${t === k ? 'on' : ''}" aria-pressed="${t === k}"${ok ? '' : ' disabled title="No car close enough to this one has it"'}>${AXLES3(t)}<span><b>${l}</b><small>${t === own ? 'Stock' : sub}</small></span></button>`; }).join('')}</div>
+    <div class="drv-b" role="group" aria-label="Drive type">${[['rwd', 'RWD', 'Rear'], ['awd', 'AWD', 'All four'], ['fwd', 'FWD', 'Front']].map(([t, l, sub]) => { const of = all.filter(x => driveKind(x.s) === t), ok = of.length, poor = ok && of.every(x => drivePoor(x.w));
+      return `<button data-drv="${t}" class="${t === k ? 'on' : ''}" aria-pressed="${t === k}"${ok ? '' : ' disabled title="No electric car in the game has it"'}>${AXLES3(t)}<span><b>${l}</b><small${poor ? ' class="poor"' : ''}>${t === own ? 'Stock' : poor ? 'Poor match' : sub}</small></span></button>`; }).join('')}</div>
     ${k === 'awd' ? `<div class="drv-s"><div class="drv-l"><span>Rear <b id="drv-r">${100 - now.s}%</b></span><span><b id="drv-f">${now.s}%</b> Front</span></div>
       <div class="drv-t"><i class="end"></i><i class="end r"></i>${awd.map(x => `<i class="stop${x.w == null ? ' own' : ''}" style="left:${x.s}%"></i>`).join('')}<input type="range" min="0" max="100" step="0.5" value="${now.s}" data-drive aria-label="Power to the front wheels" aria-valuetext="${now.s}% front"${awd.length < 2 ? ' disabled' : ''}></div>
       <p class="drv-e"><span>RWD</span><span>${awd.length < 2 ? 'Only one split fits this car' : 'Stops where the game has a split'}</span><span>FWD</span></p></div>` : ''}

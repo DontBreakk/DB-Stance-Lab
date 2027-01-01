@@ -167,7 +167,7 @@ Keep a backup of your save before you send an edited one.
 - **Garage:** every garage you own, with its cars as cards. Modify, Rename, Replace, Duplicate, Remove, Share and Import.
 - **Wheels:** rims in categories with pictures, front and rear apart, tires, sizing, and paint per part of the rim.
 - **Stance:** Static, Air Lift or Air cups, ride height, camber, track width and steering angle, in the game's own steps.
-- **Tuning:** engine, transmission, boost, turbos and superchargers, tire grip, and RWD, AWD or FWD (experimental).
+- **Tuning:** engine, transmission, boost, turbos and superchargers, tire grip, and RWD, AWD or FWD (experimental, cars only).
 - **Respray:** colors and finishes per part, down to trim, engine bay, chassis, interior and textiles.
 - **Body and Vinyl:** mod parts, props, cargo, racks, liveries, stickers, window graphics and badges.
 - **Plates:** click a plate on the car to change its text, design and frame.

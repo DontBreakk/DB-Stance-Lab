@@ -747,6 +747,8 @@ span[data-tip] { cursor: help; text-decoration: underline dotted var(--faint) 1p
 .drv-b svg .go { fill: var(--accent2); stroke: var(--accent2); }
 .drv-b b { display: block; color: var(--text); font-size: 14px; }
 .drv-b small { font-size: 11.5px; }
+.drv-b small.poor { color: var(--warn, #ffb02e); }
+.drv-w { margin: 8px 0 0; padding: 8px 10px; border: 1px solid #5a4316; border-radius: 10px; background: #221a0c; color: #e9c889; font-size: 12px; }
 .drv-b button:hover:not(:disabled) { border-color: #4a515e; }
 .drv-b button.on { border-color: var(--accent); background: #2a1710; }
 .drv-b button:disabled { opacity: .38; cursor: not-allowed; }

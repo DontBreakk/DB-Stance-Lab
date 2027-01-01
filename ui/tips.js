@@ -30,7 +30,7 @@ const TIPS = {
   transStage: ['Transmission', 'Higher levels change gear faster. Levels 2 and 3 also add a little top speed.'],
   induction: ['Induction', 'A turbo, a supercharger or a better intake: more torque.'],
   nitrous: ['Nitrous', 'Nitrous or KERS: a short push you fire yourself.'],
-  driveType: ['Drive type', 'Which wheels get the power. The game has no split of its own to set: a car takes the whole handling of a similar car, so weight, torque and top speed change too.'],
+  driveType: ['Drive type', 'Which wheels get the power. The game has no split of its own to set: a car takes the whole handling of the most similar car, so weight, torque and top speed change too. Poor match: that car is very different.'],
   plateRear: ['Rear only', 'The game’s only plates without a front one are the smaller motorcycle ones.'],
   plateNone: ['No plate', 'Takes the plate and its frame off. Click the empty box on the car to put one back.'],
   plateMust: ['No plate', 'The game never ships this car without a plate, so it can’t be taken off here.'],
