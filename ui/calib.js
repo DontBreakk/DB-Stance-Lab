@@ -31,14 +31,27 @@ export const devMode = () => { try { return DEVTOOLS && localStorage.getItem(DEV
 // developer turns them on here. Without the devtools folder they are always hidden.
 const EXPKEY = 'dbsl.exphash';
 export const expHash = () => { try { return DEVTOOLS && localStorage.getItem(EXPKEY) === '1'; } catch { return false; } };
+// How Wheels and Stance are set: handles on the 3D car, or the sliders and buttons from before (owner, 29 Dec 2026). One at a time.
+const CTLKEY = 'dbsl.controls';
+export const legacy = () => { try { return localStorage.getItem(CTLKEY) === 'legacy'; } catch { return false; } };
+function setLegacy(on) { try { on ? localStorage.setItem(CTLKEY, 'legacy') : localStorage.removeItem(CTLKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-controls', {detail: on})); }
+// The game's shop pictures on the wheel and tire cards instead of our own renders (owner, 31 Dec 2026).
+const SHOPKEY = 'dbsl.shopimg';
+export const shopImages = () => { try { return localStorage.getItem(SHOPKEY) === '1'; } catch { return false; } };
+function setShop(on) { try { on ? localStorage.setItem(SHOPKEY, '1') : localStorage.removeItem(SHOPKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-shopimg', {detail: on})); }
+// Experimental scenery behind the car (owner, 31 Dec 2026): 'workshop' or none.
+const SCNKEY = 'dbsl.scenery';
+export const scenery = () => { try { return localStorage.getItem(SCNKEY) || ''; } catch { return ''; } };
+function setScenery(v) { try { v ? localStorage.setItem(SCNKEY, v) : localStorage.removeItem(SCNKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-scenery', {detail: v})); }
 function setExp(on) { try { on ? localStorage.setItem(EXPKEY, '1') : localStorage.removeItem(EXPKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-exphash', {detail: on})); }
 function setDev(on) { try { on ? localStorage.setItem(DEVKEY, '1') : localStorage.removeItem(DEVKEY); } catch {} window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: on})); }
 (function devInit() {
   const chip = document.getElementById('chip-settings'), brand = document.querySelector('.top .brand');
   if (!chip || !brand) return;
   const show = () => { chip.hidden = false; };
+  show();
   fetch('/api/project', {cache: 'no-store'}).then(r => r.json()).then(j => { DEVTOOLS = !!j.devtools; if (!DEVTOOLS) return;
-    show(); if (expHash()) window.dispatchEvent(new CustomEvent('dbsl-exphash', {detail: true})); if (devMode()) window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: true})); }).catch(() => {});
+    if (expHash()) window.dispatchEvent(new CustomEvent('dbsl-exphash', {detail: true})); if (devMode()) window.dispatchEvent(new CustomEvent('dbsl-devmode', {detail: true})); }).catch(() => {});
   let clicks = [];
   brand.addEventListener('click', () => { if (!DEVTOOLS) return; const now = Date.now(); clicks = clicks.filter(t => now - t < 10000); clicks.push(now); if (clicks.length >= 3) { clicks = []; show(); chip.click(); } });
   let pop = null;
@@ -47,13 +60,20 @@ function setDev(on) { try { on ? localStorage.setItem(DEVKEY, '1') : localStorag
   chip.addEventListener('click', () => {
     if (pop) { close(); return; }
     pop = document.createElement('div'); pop.className = 'set-pop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Settings');
-    pop.innerHTML = `<h4>Settings</h4><label class="set-row"><span><b>Developer mode</b><small>Shows Calibrate visuals in Modify, to tune how the 3D view draws every car</small></span><input type="checkbox" data-dev${devMode() ? ' checked' : ''}></label>
-      <label class="set-row"><span><b>Experimental hashes</b><small>Shows the untested Experimental lights section in Modify &gt; Body</small></span><input type="checkbox" data-exp${expHash() ? ' checked' : ''}></label>
-      <p class="set-about">DB Stance Lab ${window.DBSL?.S?.st?.version ? 'V' + window.DBSL.S.st.version : ''}.</p>`;
+    pop.innerHTML = `<h4>Settings</h4><div class="set-ctl" role="radiogroup" aria-label="Wheel and stance controls"><b>Wheel and stance controls</b>
+      ${[['', '3D handles', 'Click a part on the car and drag its arrows'], ['legacy', 'Legacy controls', 'The sliders and buttons from before']].map(([k, n, t]) => `<button role="radio" data-ctl="${k}" aria-checked="${legacy() === !!k}"><b>${n}</b><small>${t}</small></button>`).join('')}</div>
+      <label class="set-row"><span><b>In-game shop images <em class="exp">Experimental</em></b><small>Shows the game's own shop pictures for wheels and full tires. The few without one get our own in the same view</small></span><input type="checkbox" data-shopimg${shopImages() ? ' checked' : ''}></label>
+      <label class="set-row"><span><b>Workshop scenery <em class="exp">Experimental</em></b><small>Puts the car in a small workshop with a two-post lift. Raise and lower it with the arrows on the right post</small></span><input type="checkbox" data-scenery${scenery() ? ' checked' : ''}></label>
+      ${DEVTOOLS ? `<label class="set-row"><span><b>Developer mode</b><small>Shows Calibrate visuals in Modify, to tune how the 3D view draws every car</small></span><input type="checkbox" data-dev${devMode() ? ' checked' : ''}></label>
+      <label class="set-row"><span><b>Experimental hashes</b><small>Shows the untested Experimental lights section in Modify &gt; Body</small></span><input type="checkbox" data-exp${expHash() ? ' checked' : ''}></label>` : ''}
+      <p class="set-about">DB Stance Lab ${window.DBSL?.S?.st?.version ? 'V' + window.DBSL.S.st.version : ''}. Based on Save Garage by NotHGM (<a href="https://github.com/NotHGM/save-garage" target="_blank" rel="noopener">https://github.com/NotHGM/save-garage</a>).</p>`;
     const r = chip.getBoundingClientRect(); pop.style.top = r.bottom + 8 + 'px'; pop.style.right = Math.max(8, innerWidth - r.right) + 'px';
     document.body.append(pop);
-    pop.querySelector('[data-dev]').addEventListener('change', e => { setDev(e.target.checked); if (!e.target.checked) { UI.open = false; saveUI(); } });
-    pop.querySelector('[data-exp]').addEventListener('change', e => setExp(e.target.checked));
+    pop.querySelectorAll('[data-ctl]').forEach(b => b.addEventListener('click', () => { setLegacy(!!b.dataset.ctl); pop.querySelectorAll('[data-ctl]').forEach(x => x.setAttribute('aria-checked', x === b)); }));
+    pop.querySelector('[data-dev]')?.addEventListener('change', e => { setDev(e.target.checked); if (!e.target.checked) { UI.open = false; saveUI(); } });
+    pop.querySelector('[data-shopimg]').addEventListener('change', e => setShop(e.target.checked));
+    pop.querySelector('[data-scenery]').addEventListener('change', e => setScenery(e.target.checked ? 'workshop' : ''));
+    pop.querySelector('[data-exp]')?.addEventListener('change', e => setExp(e.target.checked));
     document.addEventListener('pointerdown', away, true);
   });
 })();

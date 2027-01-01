@@ -2,7 +2,7 @@
 // Adapted from expcodes' Car Editor Studio in the Garage Development Build
 import {CAL, calSig} from './calib.js';
 
-export const HQ = {state: 'idle', cars: {}, files: new Set(), data: {}, paint: {}, rimZones: {}, labelRegions: {}, measured: null};
+export const HQ = {state: 'idle', cars: {}, files: new Set(), data: {}, paint: {}, rimZones: {}, labelRegions: {}, measured: null, steering: null};
 export const J = s => { let h = 0; for (const ch of new TextEncoder().encode(String(s).toLowerCase())) { h = (h + ch) >>> 0; h = (h + (h << 10)) >>> 0; h = (h ^ (h >>> 6)) >>> 0; }
   h = (h + (h << 3)) >>> 0; h = (h ^ (h >>> 11)) >>> 0; return (h + (h << 15)) >>> 0; };
 const slotCat = sl => /^x_[0-9a-f]{8}$/.test(sl) ? parseInt(sl.slice(2), 16) >>> 0 : J(sl);
@@ -10,11 +10,12 @@ const RIM_CAT = 1606258253, LAYER = {P: '7ed76b9f', S: '4c440679', T: 'a16130b6'
 
 export function index() {
   if (HQ.p) return HQ.p;
+  const sg = fetch('steering.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const ms = fetch('measured.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const fw = fetch('fitwords.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const pw = fetch('paints.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).catch(() => null);
   HQ.p = fetch('mm-hq/index.json', {cache: 'no-cache'}).then(r => (r.ok ? r.json() : null)).then(async j => {
-    HQ.measured = await ms; HQ.paintWords = await pw; HQ.fitWords = await fw;
+    HQ.measured = await ms; HQ.steering = await sg; HQ.paintWords = await pw; HQ.fitWords = await fw;
     if (!j?.cars) { HQ.state = 'none'; return false; }
     Object.assign(HQ, {cars: j.cars, files: new Set(j.files || []), paint: j.paint || {}, rimZones: j.rimZones || {}, labelRegions: j.labelRegions || {}, state: 'ok'});
     return true;
@@ -33,6 +34,26 @@ export function data(asset) {
   return HQ.data[asset];
 }
 
+// Every plate design in both sizes, on every car. The pack has few of the motorcycle-size models: there the same artwork is drawn smaller.
+const PLATE_CAT = 2721688626, PLATE_FRAME = 3860399160;
+// The pack lists a plate only where the body itself has the place; on 48 cars one of the two is on a bumper or a tailgate.
+export function platesIn(d, table, small = {}) {
+  if (d.plates || !table?.length) return;
+  d.plates = true;
+  const geo = d.parts.partGeometry ||= {}, g = geo[PLATE_CAT] ||= {}, has = a => HQ.files.has(a + '.glb');
+  for (const [w, e] of Object.entries(d.parts.partGeometry[PLATE_FRAME] || {})) {
+    const p = e.pieces || [], only = Object.values(small).some(x => parseInt(x, 16) >>> 0 === +w);
+    for (const m of only ? ['plate_r'] : ['plate_f', 'plate_r']) if (p.length && !p.some(q => q.mount === m)) p.push({...p[0], mount: m});
+  }
+  for (const [big, small, art] of table) {
+    const b = `plate_${art}6c0162fc`, s = `plate_${art}7770ccf8`, bw = parseInt(big, 16) >>> 0, sw = parseInt(small, 16) >>> 0;
+    if (!has(b)) continue;
+    for (const w of [bw, sw]) d.optCat.set(w, PLATE_CAT);
+    g[bw] = {pieces: ['plate_f', 'plate_r'].map(mount => ({asset: b, mount})), hide: g[bw]?.hide || []};
+    if (!g[sw] || !has(s)) g[sw] = {pieces: [has(s) ? {asset: s, mount: 'plate_r'} : {asset: b, mount: 'plate_r', matrix: [0.6533, 0, 0, 0, 0, 0.7316, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]}], hide: []};
+  }
+}
+
 export function words(d, recordHex, picks, savedHex = {}) {
   const fac = d.opts.factory || {};
   const list = recordHex?.length ? recordHex.map(h => parseInt(h, 16) >>> 0) : Object.values(fac).map(x => Number(x) >>> 0);
@@ -41,7 +62,7 @@ export function words(d, recordHex, picks, savedHex = {}) {
     const cat = slotCat(sl), saved = savedHex[sl] ? parseInt(savedHex[sl], 16) >>> 0 : null;
     const hits = w => d.optCat.get(w) === cat || w === saved;
     const at = list.findIndex(hits);
-    const put = part != null ? parseInt(part, 16) >>> 0 : fac[String(cat)] != null ? Number(fac[String(cat)]) >>> 0 : null;
+    const put = part != null ? parseInt(part, 16) >>> 0 : !sl.startsWith('plate_') && fac[String(cat)] != null ? Number(fac[String(cat)]) >>> 0 : null;
     for (let k = list.length - 1; k >= 0; k--) if (hits(list[k])) list.splice(k, 1);
     if (put != null) list.splice(at >= 0 ? at : list.length, 0, put);
   }
@@ -87,12 +108,19 @@ function rawWheelFx(d, c, w) {
 }
 
 // What the game was measured doing (Hash Lab's Measure page, turned into ui/measured.json by its measure_import.py).
-// A curve is [[option value, how far the car really moved], ...]; past its ends it goes on at the option's own value.
+// A curve is [[option value, how far the car really moved], ...]; past its ends it goes on as steep as it ended.
+// An axle already running out of travel gives less with every cm: a Feroci got 3 cm more from -31 to -46 (19 Dec 2026). One that still
+// followed in full at its end goes on in full; nothing past 30 cm was measured on those.
+const past = (c, v, i, j) => { const s = Math.max(0, Math.min(1, (c[j][1] - c[i][1]) / (c[j][0] - c[i][0]))), d = v - c[i][0]; return c[i][1] + (s > 0.9 ? s * d : Math.sign(d) * s * 0.1 * (1 - Math.exp(-Math.abs(d) / 0.1))); };
 export function curveAt(c, v) {
   if (!c?.length) return v;
-  if (v <= c[0][0]) return c[0][1] + v - c[0][0];
-  for (let i = 1; i < c.length; i++) if (v <= c[i][0]) { const [a, x] = c[i - 1], [b, y] = c[i]; return x + (y - x) * (v - a) / (b - a); }
-  return c.at(-1)[1] + v - c.at(-1)[0];
+  const n = c.length - 1, near = (i, d) => { let j = i; while (c[j + d] && Math.abs(c[j][0] - c[i][0]) < 0.03) j += d; return j; };
+  if (!n) return c[0][1] + v - c[0][0];
+  if (v < c[0][0]) return past(c, v, 0, near(0, 1));
+  if (v > c[n][0]) return past(c, v, n, near(n, -1));
+  if (v === c[0][0]) return c[0][1];
+  for (let i = 1; i <= n; i++) if (v <= c[i][0]) { const [a, x] = c[i - 1], [b, y] = c[i]; return x + (y - x) * (v - a) / (b - a); }
+  return c[n][1];
 }
 // A side effect of an option: none without a curve, no more of it past the curve's ends.
 const sideAt = (c, v) => c?.length ? curveAt(c, Math.max(c[0][0], Math.min(c.at(-1)[0], v))) : 0;
@@ -108,7 +136,9 @@ export function spacingOf(asset, ax, word) {
   return f?.[1] === 'spacing' ? f[2] + secondOf(HQ.measured?.rigOf?.[asset]?.[ax] || '') * f[3] : 0;
 }
 // Fitment words (hex) as the game adds them up: whole-car and axle slots together.
-const wordFx = ws => ws.map(w => HQ.fitWords?.[w]).filter(f => f && f[1] !== 'rimRatio').map(([axle, property, value, second]) => ({axle, property, value, ...(second != null ? {second} : {})}));
+// Rim offset is the exception: a whole-car word replaces the axles' own (Hash Lab, 31 Dec 2026: +6 whole with -6 front and +6 rear read 6 on both).
+const wordFx = ws => wholeOffset(ws.map(w => HQ.fitWords?.[w]).filter(f => f && f[1] !== 'rimRatio').map(([axle, property, value, second]) => ({axle, property, value, ...(second != null ? {second} : {})})));
+const wholeOffset = l => l.some(x => x.property === 'rimOffset' && x.axle === 'both' && x.value) ? l.filter(x => x.property !== 'rimOffset' || x.axle === 'both') : l;
 
 function fitMeasured(look, asset) {
   const all = CAL.measured && HQ.measured || null, me = all?.cars?.[asset] || null;
@@ -125,7 +155,7 @@ function fitMeasured(look, asset) {
     if (h) look.fit[ax].rideHeight = h; else delete look.fit[ax].rideHeight;
     add.push({axle, property: 'fore', value: sideAt(fore, ride)}, {axle, property: 'camber', value: cam}, {axle, property: 'camberShift', value: sideAt(rig.camberShift, cam)},
       {axle, property: 'lean', value: (me?.camber?.[ax] || 0) + sideAt(rig.rideLean, ride)},
-      {axle, property: 'spacing', value: total('spacing') + secondOf(type) * total('spacing', 'second') + sideAt(rig.rideShift, ride) + (me?.track?.[ax] || 0)});
+      {axle, property: 'spacing', spacer: total('spacing') + secondOf(type) * total('spacing', 'second'), value: total('spacing') + secondOf(type) * total('spacing', 'second') + sideAt(rig.rideShift, ride) + (me?.track?.[ax] || 0)});
   }
   look.fx = [...look.fx.filter(x => x.property !== 'camber' && x.property !== 'spacing'), ...add];
 }
@@ -259,6 +289,7 @@ d79b0f83:2c9d010de889dbe4 dc9945b2:458156af959e49bd dd204bd3:e4919d3a04d61c00 df
 e03b3294:0475f183c3178f84 e03cd06b:f347a7dba40ca532 e0560e62:c4c57efa06d2b994 e75ef7af:927651a2128a1bd0 ef62ccb8:782647e978502471
 eff6a109:b4377eaab6d4ccfa f4b44ab0:8f300c2a881cc669 f5321b37:192a9641dbbb4b2e f9d1c0bf:1d9dd2075aa89af7 fedf09e7:8f300c2a881cc669
 ff386b0f:458156af959e49bd`.trim().split(/\s+/).map(x => x.split(':')).map(([w, a]) => [parseInt(w, 16) >>> 0, 'tyre_' + a]));
+export const tyreAsset = w => TYRE_OF.get(parseInt(w, 16) >>> 0) || null;
 const BICYCLE = new Set([0x13aa41ed, 0x6d37131e, 0xe75ef7af, 0x35864086, 0xb3445731].map(w => TYRE_OF.get(w)));
 const OFFROAD = new Set([0x9fdfdd32, 0x14d06071, 0xa70104d4, 0x33ab00cf].map(w => TYRE_OF.get(w)));   // tyres with a taller sidewall in the game
 const TRUCK_RIMS = new Set(Array.from({length: 14}, (_, i) => J(`rim_truck_${String(i + 1).padStart(3, '0')}`)));
@@ -269,7 +300,8 @@ export function spec(asset, d, ws, opts = {}) {
     const c = d.optCat.get(w), e = c != null ? geo[String(c)]?.[String(w)] : null;
     if (!e) continue;
     for (const p of e.pieces || []) { const s = src(p.asset); if (s) pieces.push({src: s, mount: p.mount, matrix: p.matrix || null, asset: p.asset, parentMount: p.parentMount || null}); else missing.push(p.asset); }
-    hidden.push(...(e.hide || []));
+    // no model of this part at all: the car's own panel stays, or there would be a hole
+    if (!e.pieces?.length || e.pieces.some(p => src(p.asset))) hidden.push(...(e.hide || []));
   }
   // A tyre this car has no entry for: any of its tyre entries tells where one goes. The rear slot's own goes over the rear wheels.
   const isTy = p => p.asset.startsWith('tyre_');

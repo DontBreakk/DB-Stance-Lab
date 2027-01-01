@@ -11,7 +11,11 @@ import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
 import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
 import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {MeshoptDecoder} from './vendor/meshoptimizer/meshopt_decoder_reference.js';
-import {CAL} from './calib.js';
+import {CAL, scenery} from './calib.js';
+import {Doors} from './doors.js';
+import {Steer} from './steer.js';
+import {Susp, Xray} from './susp.js';
+import {Plates} from './plates.js';
 
 export const MAX_BYTES = 64 << 20;
 const OK_REQUIRED = new Set(['EXT_texture_webp', 'KHR_mesh_quantization', 'KHR_texture_transform',
@@ -22,6 +26,19 @@ const OK_REQUIRED = new Set(['EXT_texture_webp', 'KHR_mesh_quantization', 'KHR_t
 const NEEDS_DECODER = ['KHR_draco_mesh_compression', 'EXT_meshopt_compression', 'KHR_meshopt_compression',
   'KHR_texture_basisu', 'EXT_texture_avif'];
 const DECODED = new Set(['EXT_meshopt_compression']);
+
+// How far each point of every rim follows the rim offset: mesh name -> one byte a point (tools/rimbend.mjs).
+let rimBend = null, rimBendWait = null;
+const loadRimBend = () => rimBendWait ||= (async () => {
+  try {
+    const r = await fetch('rimbend.gz', {cache: 'no-cache'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const b = await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(), n = new DataView(b).getUint32(0, true), m = new Map();
+    let at = 4 + n;
+    for (const [name, count] of JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n)))) { m.set(name, new Uint8Array(b, at, count)); at += count; }
+    rimBend = m;
+  } catch (e) { rimBendWait = null; console.warn('rimbend.gz: ' + e.message); }
+})();
 
 export class ModelError extends Error {
   constructor(code, detail) { super(detail || code); this.code = code; }
@@ -269,6 +286,7 @@ export class Viewer {
     this.software = !!Q3()?.softwareGpu(this.gpu);
     if (this.software && this.quality === 'web' && !Q3()?.picked()) this.quality = 'simple';
     this.lost = false;
+    renderer.debug.checkShaderErrors = false;   // the check waits for each shader in turn
     this.onLost = e => {
       e.preventDefault();
       if (this.disposing || this.lost) return;
@@ -1073,13 +1091,29 @@ export class Viewer {
   render() {
     if (!this.renderer || this.lost) return;
     this.changedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (this.onDemand) { this.dirty = true; this.wake(); return; }
+    // One picture a frame, however many things moved: the camera, the lift and a door each asked for their own.
+    if (this.onDemand || (this.gather && typeof requestAnimationFrame === 'function' && document.visibilityState !== 'hidden')) { this.dirty = true; this.wake(); return; }
     this.draw();
   }
+  // Reasons not to draw for a moment; the last picture stays on screen.
+  get hold() { return !!this.holds?.size; }
+  pause(why, on) { this.holds ||= new Set(); if (on) { this.holds.add(why); return; } if (this.holds.delete(why) && !this.hold) this.render(); }
+  // New parts bring new shaders. They are built in the background; drawing at once would stop the whole page until they are done.
+  async shaders() {
+    if (!this.renderer || this.lost || this.hold || !this.vehicle) return;
+    const n = this.shaderRun = (this.shaderRun || 0) + 1; this.pause('shaders', true);
+    try { await Promise.race([this.renderer.compileAsync(this.scene, this.camera), new Promise(r => setTimeout(r, 6000))]); } catch {} finally { if (n === this.shaderRun) this.pause('shaders', false); }
+  }
+  // A busy computer (the game running next to the app): how long a moving picture really takes, smoothed. Then it moves at
+  // plain resolution with fewer finishing passes, and is sharp again once it stands still.
+  pace(now) { const d = now - (this.paceAt || 0); this.paceAt = now; if (d < 250 && d > 0) this.gap = (this.gap ?? 16) * 0.85 + d * 0.15; }
+  get slow() { return (this.gap || 0) > 26; }
+  sharp(on) { const full = this.mmRatio(), want = on ? full : Math.min(full, 1); if (this.renderer.getPixelRatio() !== want && (on || full > 1)) this.renderer.setPixelRatio(want); }
   wake() {
     if (this.drawRaf || !this.renderer || this.lost || typeof requestAnimationFrame !== 'function') return;
     this.drawRaf = requestAnimationFrame(now => {
       if (!this.renderer || this.lost) { this.drawRaf = 0; return; }
+      if (this.dirty) this.pace(now);
       let more = false;
       try { more = !!this.onTick?.(now); } catch (e) { console.error('3D view:', e); }
       this.drawRaf = 0;
@@ -1088,8 +1122,10 @@ export class Viewer {
     });
   }
   draw() {
-    if (!this.renderer || this.lost) return;
+    if (!this.renderer || this.lost || this.hold) return;
+    this.sharp(!this.slow);
     if (this.bd?.on) this.bdCull();
+    this.shop?.frame();
     const t0 = performance.now();
     let hooked = null;
     try { hooked = this.drawHook?.(this.renderer, this.scene, this.camera) || null; } catch (e) { console.error('3D view:', e); hooked = null; }
@@ -1100,20 +1136,23 @@ export class Viewer {
     this.onChange();
     this.aaKick(!hooked && !this.onDemand);
   }
+  // The picture moved up by `lift` (a share of its height), for a row over the bottom of the view.
+  // setViewOffset also sets the camera's aspect from the size it is given, so that size needs the view's own shape.
+  lifted() { const w = this.camera.aspect * 1000; if (this.lift) this.camera.setViewOffset(w, 1000, 0, this.lift * 1000, w, 1000); else this.camera.clearViewOffset(); }
   aaKick(go = true) {
     const A = this.aa ||= {n: 0, timer: 0, raf: 0, off: false};
     clearTimeout(A.timer); A.timer = 0;
     if (A.raf) cancelAnimationFrame(A.raf);
     A.raf = 0; A.n = 0;
     if (!go || A.off || this.quality === 'simple' || this.raf || typeof requestAnimationFrame !== 'function') return;
-    A.timer = setTimeout(() => { A.timer = 0; A.raf = requestAnimationFrame(() => this.aaStep()); }, 90);
+    A.timer = setTimeout(() => { A.timer = 0; if (this.slow && this.mmRatio() > 1 && !this.hold) { this.sharp(true); this.renderer.render(this.scene, this.camera); } A.raf = requestAnimationFrame(() => this.aaStep()); }, this.slow ? 220 : 90);
   }
   aaStep() {
     const A = this.aa, r = this.renderer;
     if (!A) return;
     A.raf = 0;
-    if (!r || this.lost || A.off || this.disposing || document.visibilityState === 'hidden') return;
-    const N = this.quality === 'hd' ? 16 : 8;
+    if (!r || this.lost || A.off || this.hold || this.disposing || document.visibilityState === 'hidden') return;
+    const N = this.slow ? 4 : this.quality === 'hd' ? 16 : 8;
     const halton = (i, b) => { let f = 1, x = 0; while (i > 0) { f /= b; x += f * (i % b); i = Math.floor(i / b); } return x; };
     const cam = this.camera, shadowAuto = r.shadowMap.autoUpdate, autoClear = r.autoClear;
     try {
@@ -1135,8 +1174,8 @@ export class Viewer {
         A.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
       }
       const colour = r.getClearColor(new THREE.Color()), alpha = r.getClearAlpha();
-      for (let k = 0; k < 2 && A.n < N; k++, A.n++) {
-        cam.setViewOffset(W, H, halton(A.n + 1, 2) - 0.5, halton(A.n + 1, 3) - 0.5, W, H);
+      for (let k = 0; k < (this.slow ? 1 : 2) && A.n < N; k++, A.n++) {
+        cam.setViewOffset(W, H, halton(A.n + 1, 2) - 0.5, halton(A.n + 1, 3) - 0.5 + (this.lift || 0) * H, W, H);
         r.shadowMap.autoUpdate = false;
         r.setRenderTarget(A.rt);
         r.render(this.scene, cam);
@@ -1147,14 +1186,14 @@ export class Viewer {
         r.render(A.quad, A.quadCam);
         r.autoClear = autoClear;
       }
-      cam.clearViewOffset();
+      this.lifted();
       r.shadowMap.autoUpdate = shadowAuto;
       A.mat.uniforms.t.value = A.acc.texture; A.mat.uniforms.k.value = N / A.n; A.mat.blending = THREE.NoBlending;
       r.setRenderTarget(null);
       r.render(A.quad, A.quadCam);
     } catch (e) {
       A.off = true;
-      try { cam.clearViewOffset(); r.shadowMap.autoUpdate = shadowAuto; r.autoClear = autoClear; r.setRenderTarget(null); r.render(this.scene, cam); } catch {  }
+      try { this.lifted(); r.shadowMap.autoUpdate = shadowAuto; r.autoClear = autoClear; r.setRenderTarget(null); r.render(this.scene, cam); } catch {  }
       return;
     }
     if (A.n < N) A.raf = requestAnimationFrame(() => this.aaStep());
@@ -1250,6 +1289,12 @@ function radial(stops) {
   return new THREE.CanvasTexture(c);
 }
 const contactShadow = () => Object.assign(radial([[0, 'rgba(0,0,0,0.62)'], [0.55, 'rgba(0,0,0,0.3)'], [1, 'rgba(0,0,0,0)']]), {colorSpace: THREE.SRGBColorSpace});
+const gridTile = () => {   // one metre: four squares
+  const N = 256, cv = Object.assign(document.createElement('canvas'), {width: N, height: N}), g = cv.getContext('2d');
+  g.fillStyle = '#343842'; g.fillRect(0, 0, N, N);
+  g.fillStyle = '#474c59'; for (const i of [0, N / 2]) { g.fillRect(i, 0, 2, N); g.fillRect(0, i, N, 2); }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+};
 const floorFade = () => radial([[0, '#fff'], [0.45, '#fff'], [1, '#000']]);
 function rgbOnly(geo) {
   const a = geo?.attributes?.color;
@@ -1499,6 +1544,7 @@ function garageRoom(aniso = 1, texSize = 1024) {
 export class Showroom extends Viewer {
   constructor(host, {quality = 'web', spin, ...o} = {}) {
     super(host, {view: [-0.62, 0.28, -1], backdrop: 'garage', ...o, quality, floor: false});
+    this.gather = true;
     const r = this.renderer;
     r.toneMapping = THREE.NeutralToneMapping || THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.0;
@@ -1510,6 +1556,8 @@ export class Showroom extends Viewer {
     this.scene.add(this.floor);
     this.shadowTex = contactShadow();
     this.fadeTex = floorFade();
+    this.spot = new THREE.SpotLight(0xffffff, 0, 0, 0.4, 0.9, 0);   // on the part you are close to: Handles.lamp
+    this.scene.add(this.spot, this.spot.target);
     this.quality = this.quality === 'hd' && quality === 'hd' ? 'hd' : this.quality === 'simple' ? 'simple' : 'web';
     this.spin = !REDUCED();
     this.sirens = {on: false, pattern: 'patrol', audio: 'off', ac: null, osc: null, lfo: null, gain: null, meshes: [], lights: [], t0: 0};
@@ -1525,7 +1573,69 @@ export class Showroom extends Viewer {
     document.addEventListener('visibilitychange', this.vis);
     this.onBackdrop = on => { for (const c of this.floor.children) if (c.userData.sgDisc) c.visible = !on; };
     this.setQuality(this.quality);
+    this.doors = new Doors(this); this.steer = new Steer(this); this.plates = new Plates(this); this.susp = new Susp(this); this.xray = new Xray(this);
+    for (const k of ['stage', 'mmFrameHQ', 'mmRefit', 'mmApplyLook']) { const f = this[k]; this[k] = (...a) => this.level(() => this.xray.bare(() => this.steer.straight(() => this.doors.shut(() => f.apply(this, a))))); }
+    for (const o of [this.doors, this.steer]) { const f = o.pose; o.pose = (...a) => { f.apply(o, a); this.shop?.dirty(); }; }
+    this.onScenery = () => { this.shopBad = false; this.shopSync(); }; window.addEventListener('dbsl-scenery', this.onScenery);
+    for (const k of ['loadHQ', 'loadVehicle', 'loadAssembly']) { const f = this[k]; this[k] = async (...a) => { try { const r = await this.xray.bareAsync(() => f.apply(this, a)); this.shaders(); return r; } catch (e) { if (e?.name !== 'AbortError') this.shopCover(false); throw e; } }; }
+    if (scenery() === 'workshop' && this.quality !== 'simple') this.shopSync(true);
   }
+  // Experimental scenery: the workshop with its lift (workshop.js), loaded when it is first wanted.
+  level(fn) { return this.shop ? this.shop.level(fn) : fn(); }
+  get weak() { return this.quality !== 'hd' && lowEnd(); }
+  // Opening a car with the scenery on: nothing shows until the workshop can (owner, 31 Dec 2026). The room is built while the car loads.
+  shopCover(on) {
+    if (!on) { const c = this.cover; if (!c) return; this.cover = null; c.classList.add('go'); setTimeout(() => c.remove(), 260); this.pause('cover', false); return; }
+    if (this.cover || this.vehicle) return;
+    this.cover = Object.assign(document.createElement('div'), {className: 'shop-cover', textContent: 'Opening the workshop…'}); this.host.append(this.cover); this.pause('cover', true);
+  }
+  async shopSync(ahead) {
+    const on = scenery() === 'workshop' && this.quality !== 'simple' && !this.lost && !!this.vehicle && !!this.carBox && (!this.under || !!this.shop?.under);
+    if (this.shop && on && !this.shop.warmed) { const s = this.shop; try { await s.warm(() => this.level(() => this.shopSync())); } finally { this.shopCover(false); } if (this.shop && this.renderer) this.level(() => this.shopSync()); return; }
+    if ((!on && !ahead) || this.shop) { if (!this.shop && this.vehicle) this.shopCover(false); if (this.shop) { if (on && !this.shop.on) this.shop.show(true); if (on) this.shop.placed(this.vehicle.root, ...this.carBox); else this.shop.show(false); this.render(); } return; }
+    if (this.shopWait || this.shopBad) return;
+    if (ahead) this.shopCover(true);
+    this.shopWait = true; const wait = this.cover || Object.assign(document.createElement('div'), {className: 'shop-wait', textContent: 'Building the workshop…'}); if (!wait.isConnected) this.host.append(wait);
+    try { const {Workshop} = await import('./workshop.js'), s = new Workshop(this); if (!this.renderer) return; await s.build(); if (this.renderer) this.shop = s; else s.dispose(); }
+    catch (e) { this.shopBad = true; console.warn('Workshop', e); wait.textContent = 'The workshop could not be loaded'; await new Promise(r => setTimeout(r, 3000)); }
+    finally { if (this.shopBad) this.shopCover(false); if (wait !== this.cover && !wait.classList.contains('go')) wait.remove(); this.shopWait = false; }
+    if (this.shop && this.renderer) await this.shopSync();
+  }
+  // The underside: the floor and the room go, light comes from below, and the camera may go under the car.
+  setUnder(on) {
+    if (!!on === !!this.under) return;
+    if (this.shop?.on && (this.shop.can || this.shop.under)) { this.shop.setUnder(on, !this.handles?.part); return; }
+    if (on && this.shop?.on) this.shop.show(false);   // nothing for the lift to hold: a motorcycle
+    const c = this.controls, off = this.camera.position.clone().sub(c.target), s = new THREE.Spherical().setFromVector3(off);
+    this.under = !!on;
+    this.floor.visible = !on;
+    if (on) {
+      if (this.bd?.on) this.bdShow(false);
+      if (!this.belly) {
+        this.belly = new THREE.Group();
+        for (const [x, y, z, i] of [[1.5, -3, 2.5, 1.1], [-2, -2, -2, 0.6]]) { const l = new THREE.DirectionalLight(0xffffff, i); l.position.set(x, y, z); this.belly.add(l); }
+        this.scene.add(this.belly);
+      }
+      this.phiUp = s.phi; this.rUp = s.radius; this.doors.hover(null);
+    }
+    this.belly.visible = !!on;
+    c.maxPolarAngle = Math.PI;
+    const to = on ? 2.35 : Math.min(this.phiUp ?? 1.3, 1.5), from = s.phi, r0 = s.radius, r1 = on ? r0 * 1.2 : this.rUp ?? r0, t0 = performance.now(), ms = REDUCED() ? 1 : 600;
+    const end = () => { cancelAnimationFrame(this.swing); c.removeEventListener('start', stop); if (!this.under && this.renderer) { this.bdSync(); this.shopSync(); } };
+    const stop = () => { if (!this.under) return; end(); };
+    const step = now => {
+      if (!this.renderer) return;
+      const k = Math.min(1, (now - t0) / ms), e = k * k * (3 - 2 * k), at = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(c.target));
+      at.phi = from + (to - from) * e; at.radius = r0 + (r1 - r0) * e;
+      this.camera.position.copy(c.target).add(new THREE.Vector3().setFromSpherical(at));
+      c.update(); this.render();
+      if (k < 1) this.swing = requestAnimationFrame(step); else end();
+    };
+    cancelAnimationFrame(this.swing);
+    c.addEventListener('start', stop);
+    this.swing = requestAnimationFrame(step);
+  }
+  bdShow(on) { super.bdShow(on && !this.under); }
 
   get bdSrc() { return this.bd?.kind === 'garage' && backdropStyle() === 'hall' ? HALL_SRC : super.bdSrc; }
   get bdL() { return this.bdSrc === HALL_SRC ? HALL_LOOK : super.bdL; }
@@ -1719,7 +1829,7 @@ export class Showroom extends Viewer {
         });
       }
       if (Array.isArray(p.matrix) && p.matrix.length === 16) new THREE.Matrix4().fromArray(p.matrix).decompose(o.position, o.quaternion, o.scale);
-      if (!at && (p.donor || p.origin)) at = inParts(sane(p.mount), o);
+      if (!at && (p.donor || p.origin || /^plate_[fr]$/.test(p.mount || ''))) at = inParts(sane(p.mount), o);
       if (!at && (p.donor || p.origin) && placed.has(altKey(p))) { disposeTree(o); objs[i + 1] = null; return; }
       if (at) { at.add(o); fitted.push(o); if (p.donor || p.origin) placed.add(altKey(p)); }
       else if (p.donor || p.origin) { (nodes.get('chassis') || b).add(o); fitted.push(o); o.userData.mmNoMount = String(p.mount || ''); }
@@ -1730,6 +1840,7 @@ export class Showroom extends Viewer {
     if (look?.hideAt?.length) { const at = new Set(look.hideAt); b.traverse(o => { if (o.isMesh && at.has(o.name.split('@')[1]) && (o.userData.sgRole || '') !== 'part') o.visible = false; }); }
     if (look?.off?.length) { const off = new Set(look.off); b.traverse(o => { if (off.has(o.isMesh ? o.name.split('@')[1] : o.name)) o.visible = false; }); }
     if (look?.rimZones) await this.mmLoadRimZones(b, look, signal);
+    await loadRimBend();
     if (extras.length) {
       try { await this.mmAddLooks(car, b, extras, extrasRef, signal); }
       catch (e) { if (e?.name === 'AbortError' || signal?.aborted) { disposeTree(car); throw e; } }
@@ -1747,6 +1858,7 @@ export class Showroom extends Viewer {
     this.filter(car);
     this.mmLookState = null;
     this.mmFitRims(car);
+    this.doors.adopt(car);
     this.mmSnapFit(car);
     this.mmFitWheels(car, look);
     this.mmNeon(car, look);
@@ -1764,6 +1876,7 @@ export class Showroom extends Viewer {
     }
     this.stage();
     this.findSirens();
+    this.doors.scan(car); this.steer.scan(car); this.plates.scan(car);
     this.tick();
     for (const c of oldKids) disposeTree(c);
     return car;
@@ -1893,7 +2006,7 @@ export class Showroom extends Viewer {
     this.mmRimFiles ||= new Map();
     for (const o of want) {
       const f = look.rimZones[zn(o)];
-      if (!this.mmRimFiles.has(f)) this.mmRimFiles.set(f, fetch('mm-hq/' + f, {signal}).then(r => r.ok ? r.json() : null).catch(() => null));
+      if (!this.mmRimFiles.has(f)) this.mmRimFiles.set(f, fetch('mm-hq/' + f, {signal, cache: 'no-cache'}).then(r => r.ok ? r.json() : null).catch(() => null));
       const d = await this.mmRimFiles.get(f);
       if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
       const b64 = d?.meshes?.[zn(o)];
@@ -1916,6 +2029,8 @@ export class Showroom extends Viewer {
   mmRefit(look) {
     const S = this.mmFitSnap, car = this.vehicle?.root;
     if (!S || S.car !== car || !look) return false;
+    // The paint sits on the shape shown now (a bent rim is a copy): the clean shape takes it along, or it would come back black.
+    car.traverse(o => { const g = o.userData.mmGeo0; if (g && o.geometry !== g) for (const k of ['color', 'mmFin', 'mmFx', 'mmSpec', 'mmDec', 'mmUv']) { const a = o.geometry.getAttribute(k); if (a) g.setAttribute(k, a); } });
     for (const [o, p, q, sc, m, auto] of S.nodes) { o.position.copy(p); o.quaternion.copy(q); o.scale.copy(sc); o.matrix.copy(m); o.matrixAutoUpdate = auto; }
     car.traverse(o => { const g = o.userData.mmGeo0; if (g && o.geometry !== g) { o.geometry.dispose(); o.geometry = g; } });
     car.updateMatrixWorld(true);
@@ -2529,34 +2644,35 @@ export class Showroom extends Viewer {
     }
     return Number.isFinite(bead) && bead > 0.05 ? {r: bead * Math.abs(ws.y), bulge: bulge * Math.abs(ws.y), x} : {r: 0, bulge: 0, x: 0};
   }
-  // Rim offset moves the spokes and the hub; the barrel and the tyre stay (seen in the game, 27 Dec 2026: its skeleton has a
-  // rim_offset_mover bone for them). The pack lost which vertex follows it, so the barrel is found from each rim's shape:
-  // it is all there is behind the spokes, so its inside radius there is where the spokes end.
+  // Rim offset, as the game does it (Hash Lab's Rim shape test, 29 Dec 2026: 64 wheels, 0.00 mm off): one bone slides along the
+  // axle by offset x 2 x width and each point of the rim goes with it by its own weight. tools/rimbend.mjs takes the weights
+  // from the game's models. A rim without them gets the usual shape: all the way at the hub, nothing from 57% of its radius out.
   mmSlideSpokes(rims, inv, pos, side, dx) {
     const p = new THREE.Vector3(), parts = [];
+    let R = 0;
     for (const r of rims) r.traverse(o => {
       if (!o.isMesh || o.isSkinnedMesh || !o.geometry?.attributes?.position) return;
       const g0 = o.userData.mmGeo0 ||= o.geometry, at = g0.attributes.position, mt = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-      const x = new Float32Array(at.count), rad = new Float32Array(at.count);
-      for (let i = 0; i < at.count; i++) { p.fromBufferAttribute(at, i).applyMatrix4(mt); x[i] = side * (p.x - pos.x); rad[i] = Math.hypot(p.y - pos.y, p.z - pos.z); }
-      parts.push({o, g0, mt, x, rad});
+      const w = rimBend && [o.name, o.userData.name, o.name.replace(/_\d+$/, '')].map(n => rimBend.get(n)).find(b => b?.length === at.count);
+      let rad = null;
+      if (!w) {
+        rad = new Float32Array(at.count);
+        for (let i = 0; i < at.count; i++) { p.fromBufferAttribute(at, i).applyMatrix4(mt); rad[i] = Math.hypot(p.y - pos.y, p.z - pos.z); R = Math.max(R, rad[i]); }
+      }
+      o.userData.mmBent = !!w;
+      parts.push({o, g0, mt, w, rad});
     });
-    let R = 0, lo = Infinity, hi = -Infinity;
-    for (const q of parts) for (let i = 0; i < q.x.length; i++) { R = Math.max(R, q.rad[i]); lo = Math.min(lo, q.x[i]); hi = Math.max(hi, q.x[i]); }
-    if (!(R > 0) || !(hi > lo)) return;
-    const behind = [];
-    for (const q of parts) for (let i = 0; i < q.x.length; i++) if (q.x[i] < lo + 0.3 * (hi - lo) && q.rad[i] > 0.6 * R) behind.push(q.rad[i] / R);
-    behind.sort((a, b) => a - b);
-    const end = Math.max(0.72, Math.min(0.93, behind.length > 20 ? behind[Math.floor(behind.length * 0.05)] : 0.86)), from = end - 0.1;
-    for (const {o, g0, mt, x, rad} of parts) {
-      const g = o.geometry = g0.clone(), at = g.attributes.position, back = mt.clone().invert();
+    for (const {o, g0, mt, w, rad} of parts) {
+      const g = o.geometry = g0.clone(), src = g0.attributes.position, at = new THREE.Float32BufferAttribute(src.count * 3, 3), back = mt.clone().invert();
+      g.setAttribute('position', at);
       for (let i = 0; i < at.count; i++) {
-        const t = Math.max(0, Math.min(1, (end - rad[i] / R) / (end - from))), k = t * t * (3 - 2 * t);
-        if (!k) continue;
-        p.fromBufferAttribute(at, i).applyMatrix4(mt); p.x += side * dx * k; p.applyMatrix4(back);
+        let k = w ? w[i] / 255 : Math.max(0, Math.min(1, (0.57 - rad[i] / R) / 0.2));
+        if (!w) k *= k * (3 - 2 * k);
+        p.fromBufferAttribute(src, i);
+        if (k) { p.applyMatrix4(mt); p.x += side * dx * k; p.applyMatrix4(back); }
         at.setXYZ(i, p.x, p.y, p.z);
       }
-      at.needsUpdate = true; g.computeBoundingBox(); g.computeBoundingSphere();
+      g.computeBoundingBox(); g.computeBoundingSphere();
     }
   }
   mmFitWheels(car, look) {
@@ -2583,14 +2699,14 @@ export class Showroom extends Viewer {
     const ground = Math.min(...bottoms().map(x => x.y));
     for (const {c} of wheels) sink[c] = look?.sink?.[c[1] === 'f' ? 'f' : 'r'] || 0;   // measured: how far the loaded tyre squashes
     const shift = (o, off) => { const wp = o.getWorldPosition(V()); const tp = car.localToWorld(inCar(wp).add(off)); o.position.copy(o.parent.worldToLocal(tp)); o.updateMatrixWorld(true); };
-    const moved = new Set();
+    const moved = new Map(), place = car.userData.mmPlace = {};
     for (const {c, w} of wheels) {
       const f = fit[c[1] === 'f' ? 'f' : 'r'] || {};
       if (!f.rideHeight) continue;
       let top = w;
       while (top.parent && top.parent !== body && !/^chassis$/.test(top.parent.name)) top = top.parent;
       if (top === w || moved.has(top)) { if (top === w) shift(w, new THREE.Vector3(0, -f.rideHeight, 0)); continue; }
-      moved.add(top);
+      moved.set(top, f.rideHeight);
       shift(top, new THREE.Vector3(0, -f.rideHeight, 0));
     }
     car.updateMatrixWorld(true);
@@ -2623,6 +2739,11 @@ export class Showroom extends Viewer {
       });
       return b;
     };
+    const within = (o, top) => { for (let p = o.parent; p; p = p.parent) if (p === top) return true; return false; };
+    const carried = (c, w) => {
+      const all = ['hub_', 'brakedisc_', 'brakedisc_guard_', 'caliper_'].map(n => car.getObjectByName(n + c)).filter(o => o && !within(o, w) && !within(w, o));
+      return all.filter(o => !all.some(x => x !== o && within(o, x)));
+    };
     const inset = car.userData.mmInset ||= this.mmInsets(car, body, wheels, shown, isTyre);
     for (const {c, w} of wheels) {
       const axle = c[1] === 'f' ? 'front' : 'rear', mine = fx.filter(x => x && (x.axle === 'both' || x.axle === axle) && Number.isFinite(+x.value));
@@ -2644,19 +2765,19 @@ export class Showroom extends Viewer {
       const sb = stockT ? boxIn(stockT.parent, [stockT], isTyre, true) : new THREE.Box3(), ss = sb.isEmpty() ? ts : sb.getSize(V());
       const wS = ss.x * Math.abs(ws.x), rS = Math.max(ss.y, ss.z) / 2 * Math.abs(ws.y);
       let width = own?.w || wS * (bike ? 1 : 0.985), radius = own?.r || rS * (bike ? 1 : 0.96);   // not measured: the pack's stock tyres are that much too big
-      let spacing = 0, fore = 0, camber = 0, lean = 0, rimOffset = 0, shiftC = null, ratioD = 0, ratio = null, ratioOwn = false;
+      let spacing = 0, fore = 0, camber = 0, lean = 0, rimOffset = 0, spacer = 0, shiftC = null, ratioD = 0, ratio = null, ratioOwn = false;
       for (const x of mine) if (x.abs) { if (x.property === 'width') width = +x.value; else if (x.property === 'radius') radius = +x.value; }
       for (const x of mine) {
         const v = +x.value;
         switch (x.property) {
           case 'width': if (!x.abs) width += v; break;
           case 'radius': if (!x.abs) radius += v; break;
-          case 'spacing': spacing += v; break;
+          case 'spacing': spacing += v; spacer += x.spacer ?? v; break;   // spacer: the part that stands between hub and wheel
           case 'fore': fore += v; break;   // ride height also moves a wheel along the car
           case 'camber': camber += v; break;
           case 'lean': lean += v; break;   // measured lean: its centre is already in the spacing
           case 'camberShift': shiftC = (shiftC || 0) + v; break;
-          case 'rimOffset': rimOffset += v; break;
+          case 'rimOffset': rimOffset -= v; break;   // the game's plus tucks the spokes in, ours brings them out
           case 'rimRatioDelta': ratioD += v; break;
           case 'rimRatio': if (v > 0.1 && (x.axle !== 'both' || !ratioOwn)) { ratio = v; ratioOwn = x.axle !== 'both'; } break;   // the axle's own goes over the whole car's
         }
@@ -2678,7 +2799,7 @@ export class Showroom extends Viewer {
         const m = T(pos.x, pos.y, pos.z).multiply(M().makeScale(rx, rs, rs)).multiply(T(-pos.x, -pos.y, -pos.z));
         for (const r of rims) put(r, m);
       }
-      if (side && rimOffset) this.mmSlideSpokes(rims, inv, pos, side, rimOffset * (across || 1));
+      if (side && rimOffset) this.mmSlideSpokes(rims, inv, pos, side, rimOffset * 2 * width / kx);
       // Game code (0xaff260): the tyre's inner edge scales with the rim (99% of its radius), its tread stays. A rim smaller than
       // the opening draws only the inner lip in, a dark groove; a bigger one pushes the sidewall out.
       const share = rimR / kr, small = share * 0.99 < bead, bulge = seatOf?.bulge || bead;
@@ -2721,7 +2842,10 @@ export class Showroom extends Viewer {
           .multiply(M().makeScale(kx, kr, kr)).multiply(T(-pos.x, -pos.y, -pos.z)));
         const sp = spacing || fore ? car.getObjectByName(`spacer_wheel_${c}`) : null;
         if (sp) { let under = false; for (let q = sp.parent; q; q = q.parent) if (q === w) { under = true; break; } if (!under) put(sp, T(side * spacing, 0, fore)); }
+        // Hub, disc and caliper ride on the wheel's own axle (Hash Lab, 31 Dec 2026): they lean and move with it, only a spacer parts them.
+        for (const o of carried(c, w)) put(o, T(side * spacing, 0, fore).multiply(T(pos.x, pos.y, pos.z)).multiply(M().makeRotationZ(side * camber)).multiply(T(-pos.x - side * spacer, -pos.y, -pos.z)));
       }
+      const at = place[c] = {x: pos.x + side * spacing, y: pos.y, z: pos.z + fore, side, cam: side * camber, R: radius, W: width, rim: rimR, off: rimOffset * 2 * width, lip: inset[c]?.lipTop || 0};
       w.updateMatrixWorld(true);
       if (tuck && side) {
         const fi = M().copy(body.matrixWorld).invert(), p = V(), m = M();
@@ -2736,7 +2860,8 @@ export class Showroom extends Viewer {
         if (Number.isFinite(top)) {
           const d = Math.max(-0.1, Math.min(0.12, (tuck.lipTop - CAL.tuck / 100 - top) * CAL.flush));
           if (Math.abs(d) > 0.001) {
-            put(w, T(side * d, 0, 0));
+            put(w, T(side * d, 0, 0)); at.x += side * d;
+            for (const o of carried(c, w)) put(o, T(side * d, 0, 0));
             const sp = car.getObjectByName(`spacer_wheel_${c}`);
             if (sp) { let under = false; for (let q = sp.parent; q; q = q.parent) if (q === w) { under = true; break; } if (!under) put(sp, T(side * d, 0, 0)); }
           }
@@ -2755,7 +2880,9 @@ export class Showroom extends Viewer {
     }
     const now = Math.min(...bottoms().map(x => x.y));
     car.position.y += ground - now;
+    car.userData.mmRoad = ground - car.position.y;   // where the road is, from the car's origin: a loaded tire sinks a little into it
     car.updateMatrixWorld(true);
+    this.susp?.settle(car, moved);
   }
   async fitForeign(files, objs, signal) {
     if (!files.some(f => f.fit || f.ref)) return;
@@ -2892,6 +3019,19 @@ export class Showroom extends Viewer {
     }
   }
 
+  // The ground the car stands on: half-metre squares fading out, and a dark patch where each tire meets it.
+  road(car, c, size, y) {
+    const r = Math.max(size.x, size.z) * 1.5, flat = (g, m, x, z, h, order) => { const o = new THREE.Mesh(g, m); o.rotation.x = -Math.PI / 2; o.position.set(x, h, z); o.renderOrder = order; this.floor.add(o); return o; };
+    const map = (this.gridTex ||= gridTile()).clone(); map.repeat.set(r * 2, r * 2); map.needsUpdate = true;
+    const m = new THREE.MeshBasicMaterial({map, alphaMap: this.fadeTex, transparent: true, depthWrite: false, toneMapped: false}); m.addEventListener('dispose', () => map.dispose());
+    const f = flat(new THREE.CircleGeometry(r, 64), m, c.x, c.z, y, -2);
+    f.userData.sgDisc = true; f.visible = !this.bd?.on && !this.shop?.on; f.name = 'road';
+    for (const p of Object.values(car.userData.mmPlace || {})) {
+      const at = car.children[0].localToWorld(new THREE.Vector3(p.x, p.y, p.z));
+      flat(new THREE.PlaneGeometry(p.W * 2.1, p.R * 1.7), new THREE.MeshBasicMaterial({color: 0x000000, alphaMap: this.patchTex ||= radial([[0, '#fff'], [0.35, '#999'], [1, '#000']]), transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false}), at.x, at.z, y + 0.005, 1);
+    }
+  }
+
   stage() {
     for (const c of [...this.floor.children]) { this.floor.remove(c); if (c !== this.mirror) { c.geometry?.dispose(); c.material?.dispose(); } }
     this.mirror = null;
@@ -2900,7 +3040,10 @@ export class Showroom extends Viewer {
     car.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(car, true);
     if (box.isEmpty()) return;
-    const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3()), y = box.min.y;
+    const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const y = Number.isFinite(car.userData.mmRoad) ? car.parent.localToWorld(car.position.clone().setY(car.position.y + car.userData.mmRoad)).y : box.min.y;
+    this.road(car, c, size, y);
+    this.carBox = [box, y];
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(size.x * 1.5, size.z * 1.25),
       new THREE.MeshBasicMaterial({map: this.shadowTex, transparent: true, depthWrite: false, toneMapped: false}));
     blob.rotation.x = -Math.PI / 2; blob.position.set(c.x, y + 0.004, c.z); blob.renderOrder = 1;
@@ -2913,11 +3056,6 @@ export class Showroom extends Viewer {
     }
     if (this.quality === 'hd') {
       const r = Math.max(size.x, size.z) * 1.5;
-      const floor = new THREE.Mesh(new THREE.CircleGeometry(r, 64), new THREE.MeshBasicMaterial({color: 0x101116, transparent: true,
-        opacity: 0.9, alphaMap: this.fadeTex, depthWrite: false}));
-      floor.rotation.x = -Math.PI / 2; floor.position.set(c.x, y, c.z);
-      floor.userData.sgDisc = true; floor.visible = !this.bd?.on;
-      this.floor.add(floor);
       const shade = new THREE.Mesh(new THREE.CircleGeometry(r, 64), new THREE.ShadowMaterial({opacity: 0.45, depthWrite: false}));
       shade.rotation.x = -Math.PI / 2; shade.position.set(c.x, y + 0.002, c.z); shade.receiveShadow = true; shade.renderOrder = 1;
       this.floor.add(shade);
@@ -2928,6 +3066,7 @@ export class Showroom extends Viewer {
       }
     }
     this.bdSchedule();
+    this.shopSync();
     this.render();
   }
 
@@ -3097,7 +3236,7 @@ export class Showroom extends Viewer {
     car.traverse(o => {
       if (!o.isMesh || !o.geometry) return;
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      bx.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
+      bx.copy((o.isSkinnedMesh && o.boundingBox) || o.geometry.boundingBox).applyMatrix4(o.matrixWorld);
       const p = ray.ray.intersectBox(bx, at);
       if (p) cand.push({o, d: p.distanceTo(ray.ray.origin)});
     });
@@ -3110,6 +3249,7 @@ export class Showroom extends Viewer {
       if (h && (!best || h.distance < best.distance)) best = h;
     }
     if (!best) return null;
+    if (raw === 'hit') return best;
     let o = best.object;
     if (raw) return o;
     while (o && o.parent !== car) o = o.parent;
@@ -3161,6 +3301,8 @@ export class Showroom extends Viewer {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     document.removeEventListener('visibilitychange', this.vis);
+    this.xray.dispose(); this.doors.dispose(); this.steer.dispose(); this.plates.dispose(); cancelAnimationFrame(this.swing);
+    window.removeEventListener('dbsl-scenery', this.onScenery); this.shop?.dispose(); this.shop = null;
     this.clear();
     for (const c of [...this.floor.children]) { this.floor.remove(c); c.geometry?.dispose(); c.material?.dispose(); }
     this.shadowTex?.dispose(); this.fadeTex?.dispose();
