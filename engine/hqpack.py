@@ -1,6 +1,7 @@
 # DB Stance Lab: the high-quality car model pack (the Garage Development Build's mm-hq, from expcodes/save-garage, GPL-3.0;
 # the models keep their owners' rights). Served read-only to this computer's page at /mm-hq/<file>, straight out of the
-# pack's zip (no unpacking, no second copy) or out of an unpacked mm-hq folder.
+# pack's zip (no unpacking, no second copy). Since V1.0.4 only Stance Lab's own pack of that version or later is taken: the
+# community pack (mm-hq) and the packs of V1.0.0 to V1.0.3 lack most parts and the shop pictures.
 import os
 import re
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 NAME = re.compile(r'[a-z0-9_]+(\.opts)?\.(glb|json|webp|png|jpg)')
 TYPES = {'.glb': 'model/gltf-binary', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg'}
 _LOCK = threading.Lock()
-_STATE = {'src': None, 'zip': None, 'names': None, 'dir': None}
+_STATE = {'src': None, 'zip': None, 'names': None, 'old': None}
 
 
 def _candidates(root):
@@ -19,27 +20,30 @@ def _candidates(root):
         yield Path(env)
     yield Path(root) / 'models.zip'
     yield Path(root).parent / 'models.zip'
-    yield Path(root).parent / 'mm-hq.zip'
-    la = os.environ.get('LOCALAPPDATA')
-    if la:
-        yield Path(la) / 'GarageDevBuild' / 'car-editor' / 'mm-hq'
+
+
+def fresh(names):
+    """Is this the pack V1.0.4 needs? names: the file names in it, without folders."""
+    names = set(names)
+    return 'catalog.csv' in names and any(n.startswith('shop_') for n in names)
 
 
 def _open(root):
     with _LOCK:
         if _STATE['src'] is not None:
             return _STATE
+        _STATE['old'] = None
         for p in _candidates(root):
             try:
                 if p.is_file() and p.suffix.lower() == '.zip':
                     z = zipfile.ZipFile(p)
                     names = {i.filename.rsplit('/', 1)[-1]: i for i in z.infolist() if not i.is_dir()}
-                    if 'index.json' in names:
+                    if 'index.json' in names and fresh(names):
                         _STATE.update(src=str(p), zip=z, names=names)
                         return _STATE
-                elif p.is_dir() and (p / 'index.json').is_file():
-                    _STATE.update(src=str(p), dir=p)
-                    return _STATE
+                    z.close()
+                    if 'index.json' in names:
+                        _STATE['old'] = _STATE['old'] or str(p)
             except (OSError, zipfile.BadZipFile):
                 continue
         _STATE['src'] = ''
@@ -49,7 +53,7 @@ def _open(root):
 def reset():
     with _LOCK:
         z = _STATE.get('zip')
-        _STATE.update(src=None, zip=None, names=None, dir=None)
+        _STATE.update(src=None, zip=None, names=None, old=None)
     if z is not None:
         try:
             z.close()
@@ -59,7 +63,7 @@ def reset():
 
 def info(root):
     s = _open(root)
-    return {'available': bool(s['src']), 'source': s['src'] or None}
+    return {'available': bool(s['src']), 'source': s['src'] or None, 'old': s['old']}
 
 
 def read(root, name, data=None):
@@ -88,14 +92,9 @@ def read(root, name, data=None):
 
 
 def _raw(s, name):
-    if s['zip'] is not None:
-        m = s['names'].get(name)
-        if m is None:
-            return None
-        with _LOCK:
-            return s['zip'].read(m)
-    f = s['dir'] / name
-    return f.read_bytes() if f.is_file() else None
+    with _LOCK:
+        m = s['names'].get(name) if s['zip'] is not None else None
+        return s['zip'].read(m) if m is not None else None
 
 
 _TEX, _TEX_MAX = {}, 96 << 20

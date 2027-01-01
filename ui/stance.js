@@ -126,13 +126,16 @@ function bootLines() {
   const wait = text => ({tag: 'WAIT', text});
   const w = THUMBS_AT, m = MP.st, md = m?.download || {};
   if (!m) L.push(wait('MODEL PACK'));
-  else if (!m.available && md.state === 'running') L.push({tag: 'RUNNING', text: `DOWNLOADING MODEL PACK${md.total ? ' · ' + Math.floor(md.done * 100 / md.total) + '%' : ''}`,
-    sub: `<div class="t-sub">${mb(md.done)}${md.total ? ' / ' + mb(md.total) : ''} MB. KEEP STANCE LAB OPEN.</div>`});
-  else if (!m.available) L.push({tag: 'ATTN', text: 'MODEL PACK REQUIRED', sub: `<div class="t-sub">THE 3D VIEW AND WHEEL PICTURES NEED MODELS.ZIP (ABOUT 700 MB, ONCE). IT GOES NEXT TO THE START FILE.</div>
+  else if (!m.available && md.state === 'running') L.push({tag: 'RUNNING', text: `DOWNLOADING CAR MODELS${md.total ? ' · ' + Math.floor(md.done * 100 / md.total) + '%' : ''}`,
+    sub: `${md.total ? `<div class="t-bar"><i style="width:${(md.done * 100 / md.total).toFixed(1)}%"></i></div>` : ''}<div class="t-sub">${md.total ? `${mb(md.done)} / ${mb(md.total)} MB. ` : ''}${md.waiting ? 'CONNECTION LOST, TRYING AGAIN. ' : ''}ONCE ONLY. KEEP STANCE LAB OPEN.</div>
+    <div class="t-row"><button class="t-link" data-do="mdlstop">PAUSE</button></div>`});
+  else if (!m.available && md.state === 'checking') L.push({tag: 'RUNNING', text: `CHECKING CAR MODELS${md.total ? ' · ' + Math.floor(md.done * 100 / md.total) + '%' : ''}`});
+  else if (!m.available) L.push({tag: 'ATTN', text: md.done && md.state !== 'error' ? `CAR MODELS PAUSED${md.total ? ' · ' + Math.floor(md.done * 100 / md.total) + '%' : ''}` : m.old ? 'NEW CAR MODELS REQUIRED' : 'CAR MODELS REQUIRED', sub: `<div class="t-sub">${m.old ? 'YOUR MODELS.ZIP IS FROM AN OLDER VERSION. THE NEW ONE REPLACES IT. ' : ''}ABOUT 1 GB, ONCE. STANCE LAB DOWNLOADS IT AND PUTS IT IN PLACE.</div>
     ${md.state === 'error' ? `<div class="t-sub t-err">${esc(MP_ERR[md.error] || 'THE DOWNLOAD FAILED.')}${md.detail ? ' ' + esc(md.detail.toUpperCase()) : ''}</div>` : ''}
-    <div class="t-row t-url"><input data-models-url type="url" spellcheck="false" aria-label="Model pack link" placeholder="HTTPS://…/MODELS.ZIP" value="${esc(mpUrl())}"></div>
-    <div class="t-row"><button class="t-link" data-do="mdl">> DOWNLOAD</button><button class="t-link" data-do="mdlopen">OPEN THE LINK IN THE BROWSER</button><button class="t-link" data-do="mdlcheck">I PUT IT THERE, CHECK AGAIN</button></div>`});
-  else L.push(!w.total ? wait('CACHING WHEEL PICTURES') : w.done < w.total ? {tag: 'RUNNING', text: `CACHING WHEEL PICTURES ${w.done}/${w.total}`} : {tag: 'OK', text: `WHEEL PICTURES CACHED · ${w.total}`});
+    ${md.state !== 'error' ? '' : `<div class="t-sub">OR DOWNLOAD MODELS.ZIP IN THE BROWSER, MOVE IT TO ${esc(m.target.replace(/[^\\/]+$/, ''))} AND CHECK AGAIN.</div>
+    <div class="t-row t-url"><input data-models-url type="url" spellcheck="false" aria-label="Model pack link" placeholder="HTTPS://…/MODELS.ZIP" value="${esc(mpUrl())}"></div>`}
+    <div class="t-row"><button class="t-link" data-do="mdl">> ${md.state === 'error' ? 'TRY AGAIN' : md.done ? 'CONTINUE' : 'DOWNLOAD'}</button>${md.state === 'error' ? '<button class="t-link" data-do="mdlopen">OPEN THE LINK IN THE BROWSER</button><button class="t-link" data-do="mdlcheck">CHECK AGAIN</button>' : ''}</div>`});
+  else L.push(!w.total ? wait('CACHING WHEEL AND TIRE PICTURES') : w.done < w.total ? {tag: 'RUNNING', text: `CACHING WHEEL AND TIRE PICTURES ${w.done}/${w.total}`} : {tag: 'OK', text: `WHEEL AND TIRE PICTURES CACHED · ${w.total}`});
   if (local) L.push({tag: 'SKIP', text: 'GARLIC SAVES CONNECTION · LOCAL FILE MODE'});
   else if (g.signedIn) L.push({tag: 'OK', text: `GARLIC SAVES CONNECTION · ${(g.username || 'SIGNED IN').toUpperCase()}`});
   else {
@@ -201,16 +204,27 @@ function bootFoot(ready) {
 const BOOT = {lines: []};
 const THUMBS_AT = {done: 0, total: 0};
 const MP = {st: null, t: 0};
-const MP_ERR = {models_bad_url: 'THAT LINK HAS TO START WITH HTTPS://.', models_not_a_pack: 'THAT FILE IS NOT A STANCE LAB MODEL PACK.', models_too_large: 'THAT FILE IS TOO BIG FOR A MODEL PACK.'};
+const MP_ERR = {models_bad_url: 'THAT LINK HAS TO START WITH HTTPS://.', models_not_a_pack: 'THAT FILE IS NOT A STANCE LAB MODEL PACK.', models_too_large: 'THAT FILE IS TOO BIG FOR A MODEL PACK.',
+  models_old_pack: 'THAT LINK HAS THE OLD MODEL PACK. THIS VERSION NEEDS THE NEW ONE.', models_is_a_page: 'THAT LINK OPENS A PAGE, NOT A FILE.', models_mega_link: 'THAT MEGA LINK IS NOT COMPLETE. COPY ALL OF IT, WITH THE PART AFTER #.',
+  models_mega_limit: 'MEGA\'S DOWNLOAD LIMIT IS REACHED. TRY AGAIN IN A FEW HOURS: IT GOES ON WHERE IT STOPPED.', models_link_gone: 'THE FILE IS NO LONGER AT THAT LINK.', models_busy: 'MEGA IS BUSY. TRY AGAIN IN A MINUTE.',
+  models_no_space: 'NOT ENOUGH FREE SPACE ON THIS DRIVE (ABOUT 1.1 GB NEEDED).', models_no_access: 'WINDOWS DOES NOT LET STANCE LAB WRITE IN ITS FOLDER. MOVE THE FOLDER TO YOUR DOCUMENTS OR DESKTOP.', models_damaged: 'THE FILE ARRIVED DAMAGED AND WAS REMOVED.'};
 const mb = n => Math.round((n || 0) / 1048576);
-const mpUrl = () => { try { return localStorage.getItem('dbsl.modelsUrl') || MP.st?.url || ''; } catch { return MP.st?.url || ''; } };
+// The link typed in, if any (V1.0.3 kept its own under dbsl.modelsUrl: that one has the old pack).
+const MPKEY = 'dbsl.modelsUrl2', mpKeep = url => { try { url && url !== MP.st?.url ? localStorage.setItem(MPKEY, url) : localStorage.removeItem(MPKEY); } catch {} };
+const mpPaused = v => { try { if (v === undefined) return localStorage.getItem('dbsl.modelsPaused') === '1'; v ? localStorage.setItem('dbsl.modelsPaused', '1') : localStorage.removeItem('dbsl.modelsPaused'); } catch {} return false; };
+const mpUrl = () => { try { return localStorage.getItem(MPKEY) || MP.st?.url || ''; } catch { return MP.st?.url || ''; } };
 async function modelsPoll() {
   clearTimeout(MP.t);
   const was = MP.st?.available;
   try { MP.st = await api('/api/models'); } catch { MP.t = setTimeout(modelsPoll, 3000); return; }
   if (MP.st.available && was === false) return location.reload();
+  // the first start fetches the pack by itself; Pause is remembered
+  if (!MP.st.available && MP.st.download?.state === 'idle' && !MP.auto && !mpPaused() && mpUrl()) {
+    MP.auto = true;
+    try { await api('/api/models/download', {url: mpUrl()}); MP.st.download.state = 'running'; } catch {}
+  }
   renderWizard();
-  if (MP.st.download?.state === 'running') MP.t = setTimeout(modelsPoll, 1000);
+  if (['running', 'checking'].includes(MP.st.download?.state)) MP.t = setTimeout(modelsPoll, 1000);
 }
 window.addEventListener('dbsl-thumbs', e => { Object.assign(THUMBS_AT, e.detail); if (e.detail.total < 0 || !(e.detail.done % 10) || e.detail.done === e.detail.total) renderWizard(); });
 function renderWizard() {
@@ -305,9 +319,10 @@ document.addEventListener('click', async e => {
     if (d === 'begin') begin();
     if (d === 'about') openAbout();
     if (d === 'issue') openIssue();
-    if (d === 'mdl') { const url = ($('[data-models-url]')?.value || '').trim(); try { localStorage.setItem('dbsl.modelsUrl', url); } catch {}
+    if (d === 'mdl') { const url = ($('[data-models-url]')?.value ?? mpUrl()).trim(); mpKeep(url); mpPaused(false);
       try { await api('/api/models/download', {url}); } catch (e) { toast(MP_ERR[e.code] ? MP_ERR[e.code].toLowerCase() : e.message); } modelsPoll(); }
     if (d === 'mdlopen') { const url = ($('[data-models-url]')?.value || '').trim(); if (/^https:\/\//.test(url)) window.open(url, '_blank', 'noopener'); else toast('That link has to start with https://'); }
+    if (d === 'mdlstop') { mpPaused(true); await api('/api/models/stop', {}).catch(() => {}); setTimeout(modelsPoll, 400); }
     if (d === 'mdlcheck') { await api('/api/models/recheck', {}).catch(() => {}); modelsPoll(); }
     if (d === 'xcloud') { await X.status || (X.status = await api('/api/platform/status').catch(() => null)); return XC.open(); }
     if (/^xc[a-z]+$/.test(d || '')) return XC.act(d);
@@ -809,7 +824,7 @@ $$('.actions button').forEach(b => b.onclick = () => {
   window.dispatchEvent(new CustomEvent('dbsl-action', {detail: b.dataset.act}));
 });
 
-document.addEventListener('change', e => { if (e.target.matches?.('[data-models-url]')) try { localStorage.setItem('dbsl.modelsUrl', e.target.value.trim()); } catch {} });
+document.addEventListener('change', e => { if (e.target.matches?.('[data-models-url]')) mpKeep(e.target.value.trim()); });
 loadProject(); modelsPoll(); poll();
 
 window.DBSL = {S, api, esc, toast, staged, setStaged, renderTree, selectCar, openSpots, ADD, GIVE, garageAbout};

@@ -42,7 +42,7 @@ elif os.name == 'nt':
     GT_DIR = Path(os.environ.get('APPDATA', '')) / 'garlic-transfer'
 else:
     GT_DIR = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'garlic-transfer'
-VERSION = '1.0.3'
+VERSION = '1.0.4'
 ENGINE_VERSION = '1.56.0'
 PORT = int(os.environ.get('STANCELAB_PORT', '7300'))
 BIND = os.environ.get('STANCELAB_HOST', '127.0.0.1')
@@ -5201,6 +5201,12 @@ class H(BaseHTTPRequestHandler):
                     self.rfile.read(min(n, 4096))
                 hqpack.reset()
                 return self._send(200, hqpack.info(ROOT))
+            if urlsplit(self.path).path == '/api/models/stop':
+                import modelpack
+                if n:
+                    self.rfile.read(min(n, 4096))
+                modelpack.stop()
+                return self._send(200, {'stopped': True})
             if urlsplit(self.path).path == '/api/models/download':
                 import modelpack
                 if not getattr(REQUEST, 'loopback', False) or not 0 < n <= 4096:
