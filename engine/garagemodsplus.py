@@ -2,6 +2,7 @@
 import functools
 
 import garageconfigs as _gc
+import garageplateart as _pa
 import garagelights as _gl
 import garagewheels as _gw
 import garagemods as _gm
@@ -237,6 +238,8 @@ NEW = NEW + tuple(BLOCK_LABELS)
 NOT_3D = NOT_3D + tuple(BLOCK_LABELS)
 NOT_OFFERED = frozenset({0x7da00df9}) | frozenset(PANEL_HIDE)
 NAME.update(BLOCK_NAMES)
+NAME.update(_pa.NAMES)
+NAME.update(_pa.FRAME_NAMES)
 COLOR_FINISHES = {
     'respray_ext_bumper_f': (0x2276eb8b, 0x0dacc1f7), 'respray_ext_bumper_r': (0x60b74bbd, 0x1605b65b),
     'respray_ext_bonnet': (0xc1227d5b, 0xa2d740c5), 'respray_ext_roof': (0x9dcccb73, 0x67a1df1a),
@@ -335,6 +338,7 @@ for _w, _n in _tt.NAMES.items():
 ONE_WORD = {J(s): s for s in _fa.ALL}
 LOOSE_SLOT = {**LOOSE_SLOT, **{w: s for s, d in _fa.ALL.items() if s != 'wheel_rim_size_rear' for w in d}}
 LOOSE_SLOT.update({_w: 'tyres' for _w in (0x00fe6353, 0x0757f1a8, 0x2235db34, 0x259a7509, 0x8cc24139, 0x9372083c, 0xb3ebe131, 0xcf63d9bf, 0xf4b44ab0, 0xff386b0f)})
+LOOSE_SLOT.update({_w: _pa.SLOT for _w in _pa.OF if _w not in LOOSE_SLOT and _w not in ITEM})
 LOOSE_SLOT.update({_w: 'rims_rear' for _w in (
     0x04660d7d, 0x0f75686c, 0x12d5d7ba, 0x173ea12b, 0x23822a1e, 0x2fd03ab7, 0x364f9ac0, 0x44bfd9b3, 0x549e9722, 0x5fa697c4, 0x624f48f1, 0x6bf8b292, 0x6f876966, 0x7c6b7e2c, 0x7f2663ab,
     0x96123bdd, 0xa68fb298, 0xaa945173, 0xaf860d53, 0xc2be1df5, 0xcd74d03d, 0xcfbb473e, 0xd1413f6d, 0xdc5375a2, 0xe36c35cb, 0xe5aa2c2b, 0xf4c1c4ed, 0xf7ec214d, 0xffe11fc2)})
@@ -343,9 +347,39 @@ for _w, _s in LOOSE_SLOT.items():
         NAME.setdefault(_w, 'Factory tires' if _s == 'tyres' else 'Factory rear wheel')
 for _s, _d in _fa.ALL.items():
     for _w, (_v, _x) in _d.items():
-        NAME.setdefault(_w, _fit.name(_s, _v) if _s in _fit.FIT else 'Rim offset %+d cm' % round(_v * 100) if 'offset' in _s else 'Rim %d%% of the tire' % round(_v * 100))
+        NAME.setdefault(_w, _fit.name(_s, _v) if _s in _fit.FIT else 'Rim offset %+d cm' % round(-_v * 100) if 'offset' in _s else 'Rim %d%% of the tire' % round(_v * 100))
 LOOSE_SLOT.update({_w: _s for _s, _ws in _tt.WORDS.items() for _w in _ws})
 WORDS_OF = {s: frozenset(d) for s, d in {**_fa.ALL, **_tt.WORDS}.items()}
+# LOCAL (DB Stance Lab, 27 Dec 2026): the slots nobody offered yet (garagemore): tuning, wear, engine bay, chassis, interior and
+# textile colours, props, racks, stickers, badges. A car gets what its own list in the game holds; written as a word only.
+import garagemore as _more
+# Tire color (29 Dec 2026): no car's own list has this slot; the owner tried the words in game with Hash Lab. Four more words
+# (0f52db0c 767b4d3c 84b5e9b1 a939b2b8) have no known look and are not offered.
+_TIRE = {0xfdd197a6: ('White', 'E8E8E8'), 0xfd9abd13: ('Red', 'B01818'), 0x42371e24: ('Orange', 'D96A12'), 0xc36f122a: ('Yellow', 'D9C01A'), 0x3da81f6b: ('Lime green', '7CC81E'),
+         0xe37a4838: ('Dark green', '1F5A2C'), 0x7f900a41: ('Blue', '1F4FA8'), 0x0053b6ba: ('Purple', '6A2C91'), 0xf4998f13: ('Pink', 'E0559A')}
+if all(s[0] != 0xf3bd038d for s in _more.SLOTS):
+    _w8 = lambda ws: ''.join('%08x' % w for w in ws)
+    _more.LOOSE[len(_more.SLOTS)] = _w8([*_TIRE, 0x0f52db0c, 0x767b4d3c, 0x84b5e9b1, 0xa939b2b8])
+    _more.SLOTS += ((0xf3bd038d, 'x_f3bd038d', 'Tire color', 'respray', 'Wheels', _w8(_TIRE)),)
+    _more.NAMES.update({w: n for w, (n, _h) in _TIRE.items()})
+    _more.HEX.update({w: h for w, (_n, h) in _TIRE.items()})
+_hexes = lambda s: tuple(int(s[i:i + 8], 16) for i in range(0, len(s), 8))
+MORE = {}           # key -> (label, tab, section)
+_MORE_ALL, _MORE_SETS = {}, tuple(_hexes(s) for s in _more.SETS)
+_known = {w for d in BLOCKS.values() for ws in d.values() for w in ws} | set(LOOSE_SLOT) | {w for ws in _gm.LOOSE.values() for w in words(ws)}
+for _i, (_h, _k, _l, _t, _s, _a) in enumerate(_more.SLOTS):
+    MORE[_k] = (_l, _t, _s)
+    _MORE_ALL[_k] = _hexes(_a)
+    LOOSE_SLOT.update({_w: _k for _w in _hexes(_more.LOOSE.get(_i, '')) if _w not in _known})
+MORE_REST = frozenset(_hexes(getattr(_more, 'REST', '')))
+MORE_TAKEN = frozenset(w for i, s in _more.LOOSE.items() for w in _hexes(s) if w in _known)
+SLOTS = tuple((k, MORE[k][0] if k in MORE and k not in _GM_LABELS else l) for k, l in SLOTS) + tuple((k, v[0]) for k, v in MORE.items() if k not in LABELS)
+LABELS = dict(SLOTS)
+NOT_3D = NOT_3D + tuple(k for k in MORE if k not in NOT_3D)
+EXTRA_KEYS = EXTRA_KEYS | frozenset(k for k in MORE if k not in _GM_LABELS)
+for _w, _n in _more.NAMES.items():
+    NAME.setdefault(_w, _n)
+SHARED_MORE = {k: tuple(dict.fromkeys(w for mh in MODS for w in _gm.slots(mh).get(k, {}).get('options', ()))) for k in ('boost', 'exhaust_vfx')}
 
 
 def first_only(ws):
@@ -428,6 +462,22 @@ def _slots(mh):
             own = tuple(w for w, _n, _c in ws if w not in used)
             if k not in out and own:
                 out[k] = {'options': own, 'stock': (), 'nullable': True}
+    row = _more.CARS.get(mh, ())
+    mine = {_more.SLOTS[row[i]][1]: _MORE_SETS[row[i + 1]] for i in range(0, len(row), 2)}
+    if 'rims' in out:
+        mine.update({k: ws for k, ws in {**_MORE_ALL, **SHARED_MORE}.items() if ws and k not in mine and k not in out})
+    shop = _gm.slots(mh)
+    if mine:
+        used = {w for k, v in out.items() if k not in mine for w in v['options']}
+        for k, ws in mine.items():
+            if k in shop:
+                continue
+            old = out.get(k) or {'options': (), 'stock': (), 'nullable': True}
+            ws = tuple(w for w in ws if w not in used and w not in MORE_TAKEN and w not in old['options'])
+            if old['options'] or ws:
+                out[k] = dict(old, options=tuple(old['options']) + ws, nullable=True)
+    if _pa.SLOT in out:                  # LOCAL (29 Dec 2026): every plate design in both sizes
+        out[_pa.SLOT] = dict(out[_pa.SLOT], options=_pa.both(out[_pa.SLOT]['options']))
     return out
 
 
@@ -450,7 +500,18 @@ def light_added(mh, slot):
 
 def word_only(mh, slot):
     """Written as a word with no shop row: tints the game's list lacks for this car, indicator tints, experimental lights."""
-    return slot in IND or tint_added(mh, slot) or light_added(mh, slot)
+    return slot in IND or tint_added(mh, slot) or light_added(mh, slot) or more_added(mh, slot)
+
+
+def more_added(mh, slot):
+    """A slot from garagemore that this car's shop does not have."""
+    return (slot in MORE or slot in SHARED_MORE) and slot not in _gm.slots(mh)
+
+
+def borrowed(mh, slot):
+    """Offered although this car's own list lacks the slot: shared words with a known effect."""
+    row = _more.CARS.get(mh, ())
+    return more_added(mh, slot) and all(_more.SLOTS[row[i]][1] != slot for i in range(0, len(row), 2))
 
 
 def slots(mh):

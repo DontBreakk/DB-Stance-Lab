@@ -31,7 +31,7 @@ VALUE = {w: v for d in FIT.values() for w, v in d.items()}
 
 def name(slot, v):
     if 'offset' in slot:
-        return 'Rim offset %+d cm' % round(v * 100)
+        return 'Rim offset %+d cm' % round(-v * 100)   # the game's plus tucks the spokes in; on the car and in this app + is out
     if 'camber' in slot:
         return 'Camber %+.1f°' % (-v * 180 / 3.141592653589793)
     if 'width' in slot:

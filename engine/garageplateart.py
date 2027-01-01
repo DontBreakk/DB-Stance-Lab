@@ -1,0 +1,113 @@
+"""
+Licence plate artwork (DB Stance Lab, 29 Dec 2026). Every design is two words of the plate slot: the car-size plate, front and
+rear, and the motorcycle-size plate, which goes on the rear only. The game has no word for a front plate alone. Read from the
+model pack: words, names, and the picture of each (mm-hq/tex_<picture>.png).
+"""
+# artwork: (car-size word, motorcycle-size word, picture, name)
+ART = {
+    '1c4f25a0': (0x1c4f25a0, 0x4fc63242, '', "Protect Leonida's Waters"),       # no model of it in the pack
+    '9d38127b': (0xfb4fad78, 0x89205935, 'b4bbd87cb45be904', 'Alderney: United States'),
+    'b6660a8a': (0xf39396b1, 0x58a8d6c3, 'aaa3f667599b4117', 'Allied Crystal: Sweet from the Ground Up'),
+    '658e643c': (0xba939458, 0x8bdd183c, '528d8df32a76f4f6', 'Ambrosia Copperheads'),
+    '28125021': (0x252adda2, 0x75782114, '704667f5056a96ce', 'American Rifle Membership'),
+    '5eacf9c4': (0x189aeaf6, 0xf4197d50, '325e47fed3ee260b', 'B.E.N.D.S.'),
+    '6de7c5cd': (0x04d63cf1, 0x9e59fa2f, 'cb9036a53290bac4', 'Capri City Jackals'),
+    '28abd926': (0x56dfecd0, 0xf4efa881, 'ea65760340f1d4ae', 'City'),
+    '2104a921': (0xc61cc354, 0x4d99ed48, 'dd85a417bf79138b', 'Climate Change'),
+    'f4ac0f32': (0x422647bd, 0x00054d24, 'c716c9024b013a4c', 'Cognitio Sapientia'),
+    '562ee75d': (0x9e57e129, 0x3d97686b, '5a43547650a54fd2', 'County'),
+    'c10861d4': (0xcc360402, 0x42e5a5dd, 'a884a209bd017f62', "Discover Leonida's Swamps"),
+    '2b568019': (0x19692de9, 0x6cce4369, '00be15fdfe1e5946', 'Diving Institute'),
+    'f62cb498': (0xafcfd9fb, 0x32124b84, '566957bb53dd5e17', 'Do You Believe?'),
+    'c0bc63ad': (0x00e620dc, 0xf90904e8, '26eae7e3a3f7b239', "Don't Crap. It's a Trap"),
+    'cc9ee455': (0x9ca35c5d, 0x5f97d291, '2828454755bdb4c7', 'Down in the Fairway'),
+    '9e22fd41': (0xd6951592, 0x1ad504f5, '5a4b2f43d2c17372', 'Explore Our Beaches'),
+    '10989b24': (0xd061f37a, 0xff25ae9f, '8354860584490bda', 'Female Veteran'),
+    'dc48cc2b': (0x80f278ed, 0xa76bea44, 'bdfea0e95cdb6a47', "Fred's Pictures"),
+    '4a0d71e3': (0x1adba567, 0x0be4d262, 'c5bf7a09df8635f3', 'Gas Saver'),
+    'a00df464': (0x4699015d, 0x128eecd0, '7fad5a9912fc1be9', 'Gellhorn International Raceway'),
+    '72fb1d94': (0x8b037846, 0x10ac7437, '1381497c765d9915', 'Get Your Rod Out'),
+    'eed51a0b': (0x4424fb5a, 0x893e1cef, 'e467963c47911094', 'Giorgio Gallo: Black with Center Monogram'),
+    '8dac57bb': (0x11d696be, 0x937f3171, 'fd18d0e8d57ee685', 'Giorgio Gallo: Black with Corner Monograms'),
+    'a84a0cf6': (0x7b6669bc, 0xf370f157, 'd85c35781d835abc', 'Giorgio Gallo: Red Sunburst with Center Monogram'),
+    '9b86f370': (0x2006331d, 0xe59755a4, '9f742b426c6e7b83', 'Giorgio Gallo: Red Sunburst with Corner Monograms'),
+    'd4c265e6': (0xb4605baf, 0x4c9d23ae, 'a74b97a8dd9da100', 'Giorgio Gallo: Red with Center Monogram'),
+    '2115fe8c': (0x364a5fa5, 0xb6cbf80a, 'd9666c1316378b37', 'Giorgio Gallo: Red with Corner Monograms'),
+    'e3190364': (0x618c954f, 0x908d12f3, '531c0ba110de364d', 'Gloriana Classic Green Rim'),
+    '8ea35a86': (0xb5873d43, 0x824e7676, 'b3b6895c3c5d230b', 'Gloriana Classic Red'),
+    'f3e6a4ff': (0x9349f8c9, 0x0a63869e, '11f26eaefca2f348', 'Gloriana Classic White'),
+    '56b2c587': (0x362a596f, 0x2a15769b, 'c9cf3d3d6c7eb483', 'Gloriana Dolphin White'),
+    '2379df1a': (0x51e510e0, 0x4c6c3b50, '8df9b191155f2ad8', 'Gloriana Dolphin Yellow'),
+    '67f1e805': (0x484cfdb4, 0xf45f0b2f, 'e26f5c0232d5fc45', 'Gloriana State Motto'),
+    'f5ab075a': (0x64c963bd, 0x755656ea, '34faf7eb72bd69d2', 'Griffin Shooting School'),
+    'd87bcca7': (0xd3bb4633, 0xd605ab74, '28f16c5eca9f8d1e', 'Hollow Earther to the Core'),
+    '9a634e57': (0xe15de178, 0x57dc2f1f, 'e3c6eee2f965fad3', 'I Dig the Truth!'),
+    'dfe9315f': (0xf5804bd1, 0xc8035ee2, 'b3bbd9025a21c7d7', "I'm Keeping It Endangered"),
+    '213f6ee0': (0xcac04288, 0x5ffa152c, '09dfc19698310559', 'Keep Leonida Pollinated'),
+    '914141a8': (0x65bfe5e1, 0xa89eca16, '2a3cf6c4fed47b9b', 'Leonida Bass'),
+    '0c5c5f5a': (0x403f7765, 0xebabfe73, '1ce3ef7b40c731f9', 'Leonida Classic Green'),
+    'f68e33be': (0x7a19eb1d, 0xce6fc3fb, '17f04408093fa215', 'Leonida Classic Red'),
+    '0f1064c2': (0x2d08d0f8, 0x78f898f6, '9568e26666d346e3', 'Leonida Classic White'),
+    '8313a54d': (0x6fc679ee, 0xb770e7ba, 'ab9ed505220ad9ac', 'Leonida Flamingo'),
+    '333e05a7': (0xf6f10845, 0xc56e03b4, '0a2d070a06ef64b2', 'Leonida Oranges'),
+    'cae93bad': (0x5a687841, 0x4b9ee456, '9a53e93477de3ecc', 'Leonida State College Red'),
+    '1548d06b': (0x646b0c56, 0x1e4489a2, 'e5cd897a001c349b', 'Leonida State College White'),
+    '1aa6858e': (0xc50bcb75, 0x3a2dda3f, '0a54bc3a5f91a9fe', 'Liberty City: Skyline'),
+    'c94f2b75': (0xfd045399, 0xca58f196, '7a34b8a5e760d9cf', 'Low Mileage'),
+    '723fb6e5': (0xa19ec4de, 0x20e85860, 'eab03018beb4b92b', 'Manifest Yourself'),
+    '3c9d03d4': (0xf674e42a, 0x75adc136, '3bb1bb72782bee79', 'Mile Zero Air Station'),
+    '4f8b4b6a': (0xd0015209, 0x0c27b964, '54b53e6cfacf1061', 'Mister Mangrove Is Real'),
+    '5019d2b6': (0x77e265df, 0x15aa2e91, 'c428097fd6e2a412', 'Navy Orca'),
+    '4d066586': (0x3c84af56, 0xb93e905a, '24399d002882e75c', 'Never Stop for the Mark of the Beast'),
+    '2c46da55': (0x17aff01d, 0xa3b6525c, '234a5d02cf8e7f21', 'Never Yield'),
+    '3d2d4635': (0xf37e8423, 0x97a0ffa7, 'b1e4954bdcd8b7b5', 'New Austin: Desert Sunrise'),
+    '6b4367f1': (0x1116d187, 0x75921307, 'b98336ba2bd29edd', 'North Yankton: Running Horse'),
+    '9dffb91b': (0x2e799837, 0x15a22d8c, '6db6546f26114f1b', 'Novak Burgess'),
+    '392dadf9': (0xeea5b9a6, 0x515ec512, '1e3dd1999e69fe39', 'Protect Marine Life'),
+    '876a058f': (0x03500964, 0x6b65eac8, '6b367743c7ce0d40', 'Protect Our Parks'),
+    '9938d714': (0xcbaad35b, 0xa12d7d79, 'caff8581a20a0d1f', 'Ring the Alarm'),
+    'bcfc2885': (0x33157173, 0x6ba96bcc, '3cd4fa5381388aec', 'Run the Red White & Blue'),
+    '50158b27': (0x53053264, 0x17889928, 'ea526b3589ae1824', 'San Andreas: Red Script'),
+    '7ed91886': (0xe2b5d2cf, 0xdfbe005e, '7ab343fe60e698be', 'State'),
+    '1679e42c': (0x6dd5e616, 0x9bc5f51f, '4d7cab20198448cc', 'State Trooper'),
+    '3cb0301a': (0x784586c2, 0x7420b620, 'ad5419a56bca25a4', 'Stay In Your Lane'),
+    '048b4dfe': (0xae973d5d, 0x7d4bbe2c, '65c02367df1f13b3', 'Super Value'),
+    '09d139d5': (0x8944721a, 0x0e47818e, '39d4afb55ea4f07b', 'Support Firefighters'),
+    '940e94be': (0x97ccae48, 0x6337906c, 'c38831b1a43f5453', 'Support Our Troops'),
+    'c8cf2512': (0x15d5f90a, 0x6cbb5abe, '311d0e7861da9d92', "Supporting Our City's Heroes"),
+    'b0030285': (0xd87fa63a, 0x09b4d3ef, 'e492876410c8651d', 'U.S. Air Force'),
+    'eed78b45': (0xff264962, 0x2eb755e7, '64c0fcef8b5e71a2', 'U.S. Army'),
+    '7bfe2d65': (0x527d8c70, 0x7c9c7377, '77aa7cfbc84a206c', 'U.S. Army Marauders'),
+    'ea6fa7ae': (0x8b99f1d5, 0x44553fcb, 'cb220dfc07fced67', 'U.S. Government: For Official Use Only'),
+    'b5b47242': (0x42f9e990, 0x6efae2e4, '522f3f7067de67f4', 'U.S. Marine Corps'),
+    '6d1917c7': (0xd2494cbe, 0xc5375714, '51ca161eed1ed42d', 'U.S. Navy'),
+    '49cb2f57': (0xe8ae6e15, 0xdc8c29a8, '14c4e4ec62d6e1b0', 'UVC Black'),
+    '81201e08': (0xd6efca98, 0xc313f6b4, '49fe2ff0f5928725', 'UVC Laetum Municipium'),
+    '9b65d293': (0xb3d70467, 0xee3ecd0d, 'a848460fe5a9458d', 'UVC White and Blue'),
+    'd916d0dd': (0xecb835c2, 0x80830e8b, 'ed850091d4a07c73', 'United States Space Corps'),
+    'c3383638': (0x6befb370, 0x250bdcb4, '23c04340dc511b76', 'Veteran'),
+    'd3f8aa0a': (0x17be2b92, 0x44e686d3, 'fbb282a0930d3221', 'Vice City Flamingos'),
+    'd507ef20': (0xd9c4fa94, 0xbfdae213, 'b246ceb19cba2004', 'Vice City Narcos'),
+    '33e06c9c': (0x91e1199e, 0x4cc9b4c5, '0809005cb9c3fa9a', 'Vice City Oceanarium'),
+    '5d776b2f': (0xf846619d, 0xfcab9b55, 'ca185d7c72208af0', 'We Are Not Alone'),
+    'ac3d667a': (0x68d909e2, 0x73f8482b, 'b21caa3cf65e7c94', 'We Bite Back'),
+    '0e100a67': (0x99064486, 0xea8c70fb, 'ac96707add284353', 'We Got Gators'),
+    '99d72abc': (0xb72b7c6b, 0xe9c5ee3f, '5cd45cf2096b7fd2', 'Well Equipped'),
+    '031e1559': (0x4e95f052, 0x0140a7a6, 'b175715de3119a49', 'Xtra Budget Friendly'),
+    'd74ee3b0': (0xb78dfeb4, 0x735c52ac, 'eae05e37f26a3430', 'Xtra Clean'),
+    '0911c683': (0xdb3e16bd, 0xe23c92e0, '2d1e894d8bd692dd', 'Xtra Low Mileage'),
+    '2296ea7d': (0x815094fa, 0x8bc6132e, 'c6e0f3a539237c59', 'You Flush They Wipe'),
+    '7b304e73': (0xb237fa35, 0xaaa1f969, '4d25ff8a2a6ab3d9', "You're Somebody's Type"),
+}
+SLOT = 'plate_front_rear'
+OF = {w: (k, i == 1) for k, x in ART.items() for i, w in enumerate(x[:2])}       # word: (artwork, motorcycle size)
+NAMES = {w: ART[k][3] + (' (motorcycle size)' if small else '') for w, (k, small) in OF.items()}
+FRAME_SMALL = {0x00d34c67: 0xff32a607, 0xfae7257c: 0xb7494ff0}                   # frame: the same one for a motorcycle plate
+FRAME_NAMES = {0xff32a607: 'Basic Plate Mount (motorcycle size)', 0xb7494ff0: 'Basic Plate Frame (motorcycle size)'}
+
+
+def both(options):
+    """The options with the other size of every design among them."""
+    have = set(options)
+    more = [w for o in options if o in OF for w in ART[OF[o][0]][:2] if w not in have]
+    return tuple(options) + tuple(dict.fromkeys(more))
