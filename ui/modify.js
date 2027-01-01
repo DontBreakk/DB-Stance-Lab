@@ -1,13 +1,22 @@
 import {DEFAULT as STANCE0} from './stancefx.js';
 import * as HQ from './hq.js';
-import {CAL, calMount, calOpen, calToggle, devMode, expHash} from './calib.js';
+import {CAL, calMount, calOpen, calToggle, devMode, expHash, legacy, shopImages} from './calib.js';
+import {Handles, P as HP, END, other} from './handles.js';
 import * as THUMBS from './rimthumbs.js';
 import * as RIDE from './ride.js';
 import {tip} from './tips.js';
+import {plateEditor} from './plateedit.js';
+import {plateErr} from './actions.js';
 THUMBS.setGate(() => !V.loading);
+THUMBS.setShop(shopImages, f => HQ.HQ.files.has(f));
 THUMBS.setRenderer(() => V.viewer?.renderer || null);
-HQ.index().then(ok => { if (!ok) return window.dispatchEvent(new CustomEvent('dbsl-thumbs', {detail: {done: 0, total: -1}}));
-  const words = [...HQ.HQ.files].map(f => /^rim_(\d+)\.glb$/.exec(f)?.[1]).filter(Boolean);
+// A tire's picture: its shape with its own tread and sidewall. '' when the pack has no model of it.
+const tyrePic = (cat, w) => { const f = x => x && HQ.HQ.files.has(cat.treadFiles[x]) ? cat.treadFiles[x] : '', a = HQ.tyreAsset(w), [t, s] = cat.treads?.[w] || []; return a && HQ.HQ.files.has(a + '.glb') ? `t:${a}|${f(t)}|${f(s)}` : ''; };
+HQ.index().then(async ok => { if (!ok) return window.dispatchEvent(new CustomEvent('dbsl-thumbs', {detail: {done: 0, total: -1}}));
+  const shop = shopImages(), our = (id, f) => !shop ? id : HQ.HQ.files.has(f) ? '' : 's:' + id;   // with the shop's pictures on, only the ones it lacks
+  const words = [...HQ.HQ.files].map(f => /^rim_(\d+)\.glb$/.exec(f)?.[1]).filter(Boolean).map(w => our(w, `shop_rim_${w}.webp`)).filter(Boolean);
+  const c = await catalogue('00000000').catch(() => null);   // the tires' treads and sidewalls are the same list for every car
+  if (c?.treads) words.push(...Object.keys(c.treads).map(w => { const id = tyrePic(c, w); return id && our(id, `shop_tire_${w.toLowerCase()}.webp`); }).filter(Boolean));
   THUMBS.warm(words, () => window.dispatchEvent(new CustomEvent('dbsl-thumbs', {detail: THUMBS.WARM}))); });
 
 const D = window.DBSL, {esc, api, toast} = D;
@@ -25,7 +34,7 @@ const ICON = {
   unlink: '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7M4 4l3 3M17 17l3 3"/></svg>',
   back: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>'};
 
-const slotInfo = sl => M.cat.slots[sl];
+const slotInfo = sl => M.cat?.slots[sl];
 const base = sl => { const s = D.sent(M.car.guid), m = M.car.mods?.slots?.[sl]; return sl in s ? s[sl] : m?.parts || (m?.part ?? null); };
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const cur = sl => sl in M.draft ? M.draft[sl] : base(sl);
@@ -57,8 +66,8 @@ const liftPair = () => { const x = rideNow(cur), cups = suspNow() === 'cups'; re
 const liftLinked = () => { const [a, b] = liftPair(); return !M.split.lift && a === b; };
 const fitList = (k, sl) => {
   if (k !== 'ride') return [{w: null, v: 0}, ...(slotInfo(sl)?.options || []).map(w => ({w, v: fitVal(k, w)}))].sort((a, b) => a.v - b.v);
-  if (suspNow() === 'static') return RIDE.heights(rideOpts(), 'static').map(v => ({w: null, v}));
   const ax = axOf(sl), x = rideNow(cur);
+  if (suspNow() === 'static') { const all = RIDE.heights(rideOpts(), 'static'), l = ax === 'both' ? all : RIDE.heightsAt(rideOpts(), ax, x.f, x.r, 0, 0).filter(v => v >= all[0] && v <= all.at(-1)); return (l.length ? l : all).map(v => ({w: null, v})); }   // one end: what fits with the other where it is
   if (suspNow() === 'cups') { const [lf, lr] = liftPair(), l = RIDE.heightsAt(rideOpts(), ax, x.f, x.r, lf, lr);  // the lifts stay
     return (l.length ? l : [ax === 'r' ? x.r : x.f]).map(v => ({w: null, v})); }
   return RIDE.airHeights(rideOpts(), ax, ax === 'f' ? x.r : x.f).map(v => ({w: null, v}));
@@ -77,7 +86,7 @@ function rideSet(hf, hr, lifts) {
   const o = rideOpts(), [all, f, r] = FIT.ride.slots;
   let w = null;
   if (airy()) {
-    const [pf, pr] = lifts || liftPair(), L = RIDE.nearLifts(o, hf, hr, pf, pr, !lifts && liftLinked());
+    const [pf, pr] = lifts || liftPair(), L = (!lifts && liftLinked() && RIDE.nearLifts(o, hf, hr, pf, pr, true)) || RIDE.nearLifts(o, hf, hr, pf, pr, false);   // a height only split lifts reach still counts
     w = L && RIDE.airWords(o, hf, hr, L[0], L[1])[0];
   }
   w ||= RIDE.solve(o, suspNow(), RIDE.lifts(o)[0], hf, hr);
@@ -112,7 +121,8 @@ function fitRide() {
   if (list.length) rideSet(nearest(list, x.f).v, nearest(list, x.r).v);
 }
 const hasFit = k => FIT[k].slots.every(slotInfo) && (k !== 'ride' || RIDE.heights(rideOpts(), 'static').length > 1);
-const axleVal = (k, ax, get) => { if (k === 'ride') return rideNow(get)[ax]; const [all, f, r] = FIT[k].slots, own = get(ax === 'f' ? f : r); return Math.round((fitVal(k, own) + fitVal(k, get(all))) * 100) / 100; };   // the game adds the two up
+const axleVal = (k, ax, get) => { if (k === 'ride') return rideNow(get)[ax]; const [all, f, r] = FIT[k].slots, own = get(ax === 'f' ? f : r); if (k === 'offset' && fitVal(k, get(all))) return fitVal(k, get(all));   // here the whole car's goes over the axle's
+  return Math.round((fitVal(k, own) + fitVal(k, get(all))) * 100) / 100; };   // the game adds the two up
 const fitLinked = k => k === 'ride' ? !M.split.ride && rideNow(cur).f === rideNow(cur).r && (suspNow() !== 'cups' || liftPair()[0] === liftPair()[1]) : !M.split[k] && !cur(FIT[k].slots[1]) && !cur(FIT[k].slots[2]);
 function setSlot(sl, val) { if (same(val, base(sl))) delete M.draft[sl]; else M.draft[sl] = val; }
 function setFit(k, ax, v) {
@@ -217,13 +227,179 @@ function liftHtml() {
       <span class="dim">Showing the ${M.airUp ? 'driving' : 'parked'} height · A</span></div>
     ${suspNow() === 'cups' ? '<p class="dim">Air cups: static down to −8 cm. A lifted pair can park lower by its lift; lifting one pair alone drops it just enough to fit.</p>' : ''}</section>`;
 }
+// The two kits set the angle themselves (0.95 and 1.31 radians in the game's lists), so they are drawn exactly.
+const STEER = 'x_4c41a65e', STOCK_DEG = 40;   // 40 is ours, for a car Hash Lab's steering test has not measured (ui/steering.json)
+const steerDeg = p => +(/(\d+)°/.exec(p ? nameOf(STEER, p) : '') || [])[1] || null;
+const ownDeg = () => HQ.HQ.steering?.cars?.[HQ.assetOf(M.car.model)] ?? null;   // one angle, or [left, right] wheel in a left turn
+const lockNow = () => steerDeg(cur(STEER)) || ownDeg() || STOCK_DEG;
+const canTurn = () => !!V.viewer?.loaded && V.viewer.steer.list.length > 0;
+function turnWheels(on = !V.viewer.steer.on) { if (!canTurn()) return; V.viewer.steer.set(on, lockNow()); tools(); if (M.tab === 'stance') render(); }
+function steerHtml() {
+  if (!slotInfo(STEER)) return '';
+  const now = cur(STEER), own = now && !steerDeg(now) ? now : base(STEER) && !steerDeg(base(STEER)) ? base(STEER) : null, on = !!V.viewer?.steer.on, deg = steerDeg(now), mine = ownDeg(), own_ = mine && Math.round(Math.max(...[mine].flat()));
+  const list = [own, ...slotInfo(STEER).options.filter(steerDeg).sort((a, b) => steerDeg(a) - steerDeg(b))];
+  return `<section class="axle${STEER in M.draft ? ' changed' : ''}"><h4><span${tip('steer')}>Steering angle</span>${slotInfo(STEER).untested ? ' <em class="dim" title="Not in this car’s own mod list. Written as a word only; not tested in game.">untested</em>' : ''}</h4>
+    <div class="susp steer">${list.map(p => `<button class="${p === now || (!deg && p === own) ? 'on' : ''}" data-steer="${p ?? ''}"><b>${steerDeg(p) ? steerDeg(p) + '°' : own_ ? `Stock ${own_}°` : 'Stock'}</b></button>`).join('')}</div>
+    <div class="air-row"><button class="air-btn${on ? ' on' : ''}" data-st-turn${tip('turned')}>${on ? 'Straighten wheels' : 'Turn wheels'}</button>
+      <span class="dim">${on ? deg || own_ ? `Showing full lock, ${deg || own_}°` : `Showing about ${STOCK_DEG}°: this car’s stock angle isn’t known` : 'Shows full lock in 3D'} · T</span></div></section>`;
+}
+// ---------- 3D handles (owner, 29 Dec 2026): click a part on the car, drag its arrows. Front and rear are picked on their own.
+// Every step comes from the lists above, which are the game's own for this car; a handle has no numbers of its own.
+const at3 = () => M.at || 'f', AXI = {f: 1, r: 2};
+const sizeOf = ax => ax === 'r' ? 'size_rear_test' : slotInfo('wheel_rim_size_front') ? 'wheel_rim_size_front' : 'wheel_rim_size';
+const has3 = (k, ax = at3()) => k === 'size' ? !!slotInfo(sizeOf(ax)) : k === 'lift' ? hasFit('ride') && airy() : hasFit(k);
+const keys3 = part => M.cat ? Object.keys(HP).filter(k => HP[k].part === part && has3(k)) : [];
+const ratioOf = (sl, w) => HQ.HQ.fitWords?.[w]?.[2] ?? Math.round((0.63 + 0.01 * sizeNum(sl, w)) * 100) / 100;
+function sizeRows(ax) {   // the car's own rim sits among the numbered sizes where it belongs
+  const sl = sizeOf(ax), own = HQ.HQ.measured?.cars?.[HQ.assetOf(M.car.model)]?.size?.[ax], stock = own?.rim ? own.rim / own.r : 0.7;
+  return [{w: null, v: stock - 1e-6}, ...slotInfo(sl).options.map(w => ({w, v: ratioOf(sl, w)}))].sort((a, b) => a.v - b.v);
+}
+const wholeSize = () => slotInfo('wheel_rim_size') ? cur('wheel_rim_size') : null;
+const sizeWord = ax => cur(sizeOf(ax)) ?? (wholeSize() ? slotInfo(sizeOf(ax)).options.find(w => sizeNum(sizeOf(ax), w) === sizeNum('wheel_rim_size', wholeSize())) ?? null : null);
+function ownSizes() { if (!wholeSize() || sizeOf('f') === 'wheel_rim_size') return; const w = {f: sizeWord('f'), r: sizeWord('r')}; if (!w.f || !w.r) return;   // 18 cars have a size of their own with no number: it stays under the pair's own word
+  setSlot('wheel_rim_size', null); for (const ax of ['f', 'r']) setSlot(sizeOf(ax), w[ax]); }
+const list3 = (k, ax) => k === 'size' ? sizeRows(ax).map(x => x.v) : k === 'lift' ? liftList(ax) : [...new Set(fitList(k, FIT[k].slots[AXI[ax]]).map(x => x.v))];
+const val3 = (k, ax) => k === 'size' ? sizeRows(ax).find(x => x.w === sizeWord(ax))?.v ?? 0 : k === 'lift' ? liftPair()[ax === 'r' ? 1 : 0] : axleVal(k, ax, cur);
+const nearV = (l, v) => l.reduce((b, x) => Math.abs(x - v) < Math.abs(b - v) ? x : b, l[0]);
+const stock3 = (k, ax) => k === 'size' ? sizeRows(ax).find(x => x.w == null).v : nearV(list3(k, ax), 0);
+const place3 = ax => V.viewer?.loaded ? V.viewer.handles?.at(ax) : null;
+function text3(k, ax, full) {
+  const p = full && place3(ax), dia = r => p ? ` · Ø ${(r * 200).toFixed(1)} cm` : '', v = val3(k, ax);
+  if (k === 'size') { const w = sizeWord(ax); return (w ? 'Size ' + sizeNum(sizeOf(ax), w) : 'Stock') + dia(p?.rim); }
+  if (k === 'lift') return liftTxt(v);
+  return (k === 'track' && trackNow(ax) || (v ? FIT[k].txt(v) : 'Stock')) + (k === 'profile' ? dia(p?.R) : '');
+}
+const sgnCm = v => v ? FIT.ride.txt(v) : 'at stock';
+const GAP_CM = 20;   // further apart than any car we measured in game
+function note3(k, ax, lim) {
+  const v = val3(k, ax), p = ['width', 'track', 'camber'].includes(k) ? V.viewer?.handles?.poke(ax) : null;
+  if (p != null) return Math.abs(p) < 0.5 ? 'Tire top flush with fender' : `Tire top ${Math.abs(p).toFixed(1)} cm ${p > 0 ? 'past' : 'inside'} fender`;
+  if (k === 'lift') return v ? `Driving ${sgnCm(axleVal('ride', ax, cur) + v)}` : 'No air on this pair';
+  if (k === 'ride' && v + (airy() ? val3('lift', ax) : 0) >= FLOAT_CM) return 'Wheels may float in game';
+  if (k === 'ride' && lim) { const all = RIDE.heights(rideOpts(), 'static'); if (suspNow() === 'static' && v > all[0] && v < all.at(-1)) return `Move the ${END[other(ax)].toLowerCase()} to go further`; }
+  if (k === 'ride' && Math.abs(v - val3('ride', other(ax))) >= GAP_CM) return 'Big front/rear gap: may sit differently in game';
+  if (k === 'ride' && airy()) return `Driving ${sgnCm(v + val3('lift', ax))}`;
+  return lim ? 'As far as it goes' : '';
+}
+function set3(k, ax, v) {
+  if (k === 'size') { ownSizes(); setSlot(sizeOf(ax), sizeRows(ax).find(x => x.v === v)?.w ?? null); }
+  else if (k === 'lift') { setLift(ax, v); return; }
+  else { if (k !== 'ride') M.split[k] = true; setFit(k, ax, v); }
+  delete M.draft._stance; draw3d(); patch3();
+}
+function step3(k, d) {
+  if (!keys3(M.part).includes(k)) return;
+  const ax = at3(), l = list3(k, ax), i = l.indexOf(nearV(l, val3(k, ax))), n = Math.max(0, Math.min(l.length - 1, i + d));
+  if (k === 'lift' || k === 'ride') M.airUp = k === 'lift';
+  const h = V.viewer?.handles; if (h) h.key = k;
+  if (n !== i) set3(k, ax, l[n]); render(); draw3d();
+}
+// The same thing on the other axle, found by its name in the game's lists.
+const twin = (from, to, w) => w == null ? null : opts(to).find(p => p != null && nameOf(to, p) === nameOf(from, w)) ?? null;
+const stockWord = sl => slotInfo(sl)?.stock?.[0] ?? null;
+const rearOf = w => w == null ? null : rearMaps().toRear.get(w) ?? null;
+const follows = what => D.toast(`The rear ${what} follow the front: the game has no rear version of this one. Pick a rear one to split them.`);
+// An empty rear slot wears what the front has. Before the front changes, the rear gets its own.
+function pinWheels() { if (cur('rims_rear') || !slotInfo('rims_rear')) return; const r = rearOf(cur('rims') ?? stockWord('rims')); if (r) setSlot('rims_rear', r); else follows('wheels'); }
+function pinTyres() {
+  if (cur('tyres_rear') || !slotInfo('tyres_rear')) return;
+  const w = cur('tyres') ?? stockWord('tyres'), r = twin('tyres', 'tyres_rear', w); if (!r) { follows('tires'); return; }
+  const surf = TREAD.tyres.map((x, i) => slotInfo(x) && slotInfo(TREAD.tyres_rear[i]) ? twin(x, TREAD.tyres_rear[i], cur(x)) : null);
+  setSlot('tyres_rear', r); treadSet('tyres_rear'); surf.forEach((s, i) => { if (s) setSlot(TREAD.tyres_rear[i], s); });
+}
+const KEYS3 = {wheels: ['size', 'offset', 'width', 'profile'], stance: ['camber', 'track', 'ride', 'lift']};
+const rimAt = ax => rimIndex().canon(ax === 'r' && cur('rims_rear') ? rearMaps().toFront.get(cur('rims_rear')) ?? cur('rims_rear') : cur('rims'));
+const tyreAt = ax => { const sl = ax === 'r' && cur('tyres_rear') ? 'tyres_rear' : 'tyres', w = cur(sl) ?? stockWord('tyres'); return [w == null ? '' : nameOf(sl, w), ...TREAD[sl].map(x => slotInfo(x) && cur(x) ? nameOf(x, cur(x)) : '')].join('|'); };
+const same3 = () => { const st = M.tab === 'stance'; return KEYS3[st ? 'stance' : 'wheels'].filter(k => has3(k, 'f') && has3(k, 'r')).every(k => Math.abs(val3(k, 'f') - val3(k, 'r')) < 1e-3) && (st || rimAt('f') === rimAt('r') && tyreAt('f') === tyreAt('r')); };
+const snap3 = () => ({draft: structuredClone(M.draft), susp: M.susp, liftPref: M.liftPref, split: {...M.split}});
+const mark3 = was => { M.undo = {was, now: JSON.stringify(sorted(M.draft))}; render(); draw3d(); };
+function copy3() {
+  const was = snap3(), ax = at3(), o = other(ax);
+  if (M.tab === 'stance') {
+    for (const k of ['camber', 'track']) if (hasFit(k)) { M.split[k] = true; setFit(k, ax, nearV(list3(k, ax), val3(k, o))); }
+    if (hasFit('ride')) { const h = axleVal('ride', o, cur), L = liftPair()[o === 'r' ? 1 : 0]; rideSet(h, h, [L, L]); }
+  } else {
+    if (ax === 'r') { for (const sl of ['rims_rear', 'tyres_rear', ...TREAD.tyres_rear]) if (slotInfo(sl)) setSlot(sl, null); }
+    else {
+      if (cur('rims_rear')) setSlot('rims', rearMaps().toFront.get(cur('rims_rear')) ?? cur('rims'));
+      if (cur('tyres_rear')) { setSlot('tyres', twin('tyres_rear', 'tyres', cur('tyres_rear')) ?? cur('tyres')); TREAD.tyres.forEach((x, i) => { if (slotInfo(x)) setSlot(x, twin(TREAD.tyres_rear[i], x, cur(TREAD.tyres_rear[i]))); }); }
+    }
+    for (const k of KEYS3.wheels) if (has3(k, ax)) { if (k === 'size') { ownSizes(); const w = sizeWord(o); setSlot(sizeOf(ax), w == null ? null : slotInfo(sizeOf(ax)).options.find(x => sizeNum(sizeOf(ax), x) === sizeNum(sizeOf(o), w)) ?? null); } else { M.split[k] = true; setFit(k, ax, nearV(list3(k, ax), val3(k, o))); } }
+  }
+  mark3(was);
+}
+function stockPair3() {
+  const was = snap3(), ax = at3(), rear = ax === 'r';
+  if (M.tab === 'stance') for (const k of ['camber', 'track', 'ride']) { if (hasFit(k)) { if (k !== 'ride') M.split[k] = true; setFit(k, ax, stock3(k, ax)); } }
+  else {
+    for (const k of KEYS3.wheels) if (has3(k, ax)) { if (k === 'size') { ownSizes(); setSlot(sizeOf(ax), null); } else { M.split[k] = true; setFit(k, ax, 0); } }
+    if (!rear) { pinWheels(); setSlot('rims', null); if (slotInfo('tyres')) { pinTyres(); setSlot('tyres', null); for (const x of TREAD.tyres) if (slotInfo(x)) setSlot(x, null); } }
+    else { setSlot('rims_rear', cur('rims') ? rearOf(stockWord('rims')) : null); if (slotInfo('tyres_rear')) { setSlot('tyres_rear', cur('tyres') ? twin('tyres', 'tyres_rear', stockWord('tyres')) : null); if (cur('tyres_rear')) treadSet('tyres_rear'); else for (const x of TREAD.tyres_rear) if (slotInfo(x)) setSlot(x, null); } }
+  }
+  mark3(was);
+}
+function undo3() { const u = M.undo?.was; if (!u) return; M.draft = u.draft; M.susp = u.susp; M.liftPref = u.liftPref; M.split = u.split; M.undo = null; render(); draw3d(); }
+const pick3 = (part, ax = at3(), move) => { const v = V.viewer; if (v?.loaded && v.handles) v.handles.choose(part, ax, move); else { M.part = part; M.at = ax; render(); } };
+function goTab(t) {
+  if (t === M.tab) return;
+  M.tab = t; M.open = null; M.cfg = null;
+  if (M.part && !legacy()) pick3(t === 'stance' && keys3('susp').length ? 'susp' : t === 'wheels' ? 'rim' : null); else render();
+}
+const API3 = {on: () => !legacy() && !!M.cat && !!M.car && /^(wheels|stance)$/.test(M.tab) && !!V.viewer?.loaded && !PE.isOpen && !calOpen(), tab: () => M.tab,
+  keys: keys3, list: list3, val: val3, stock: stock3, text: text3, note: note3, set: set3,
+  grab: k => { const up = k === 'lift' ? true : k === 'ride' ? false : M.airUp; if (up !== M.airUp) { M.airUp = up; draw3d(); } }, drop: () => render(),
+  picked: (part, ax) => { M.part = part; M.at = ax; render(); }, hot: k => root.querySelectorAll('.h3-val').forEach(b => b.classList.toggle('hot', b.dataset.h3k === (k || V.viewer?.handles?.key))),
+  pad: () => !legacy() && M.tab === 'wheels' ? document.getElementById('wstrip')?.offsetHeight || 0 : 0};
+function patch3() {   // while a handle is held only the numbers change
+  root.querySelectorAll('.h3-val').forEach(b => { b.querySelector('b').textContent = text3(b.dataset.h3k, at3()); });
+  const n = document.getElementById('mod-count'); if (n) n.textContent = dirty() ? 'Not confirmed yet' : '';
+}
+function head3(st) {
+  const ax = at3(), sel = !!M.part, seg = (attr, list, on) => `<div class="h3-seg">${list.map(([k, n]) => `<button data-${attr}="${k}" class="${on === k ? 'on' : ''}" aria-pressed="${on === k}">${n}</button>`).join('')}</div>`;
+  if (M.undo && M.undo.now !== JSON.stringify(sorted(M.draft))) M.undo = null;
+  const axes = seg('h3ax', [['f', st ? 'Front suspension' : 'Front wheels'], ['r', st ? 'Rear suspension' : 'Rear wheels']], sel ? ax : '');
+  if (!sel) return `<section class="axle h3">${axes}<p class="dim h3-hint">${st ? 'Click the front or rear wheel on the car to set its suspension.' : 'Click a rim or a tire on the car.'}</p></section>`;
+  const eq = same3(), o = END[other(ax)].toLowerCase(), hot = V.viewer?.handles?.hot || V.viewer?.handles?.key;
+  return `<section class="axle h3">${axes}${st ? '' : seg('h3part', [['rim', 'Rim'], ['tire', 'Tire']], M.part)}
+    <div class="h3-vals">${keys3(M.part).map(k => { const l = list3(k, ax), v = nearV(l, val3(k, ax)); return `<div class="h3-val${hot === k ? ' hot' : ''}" data-h3k="${k}" style="--c:${HP[k].c}"><i></i><span${tip({size: 'rimSize', lift: 'lift'}[k] || k)}>${HP[k].name}</span>
+      <button data-h3s="-1" aria-label="${HP[k].name} down"${v === l[0] ? ' disabled' : ''}>−</button><b>${text3(k, ax)}</b><button data-h3s="1" aria-label="${HP[k].name} up"${v === l.at(-1) ? ' disabled' : ''}>+</button></div>`; }).join('')}</div>
+    <div class="h3-acts"><button data-h3copy${eq ? ' disabled' : ''}>${eq ? `Same as ${o}` : `Copy from ${o}`}</button><button data-h3stock>Stock</button>${M.undo ? '<button data-h3undo>Undo</button>' : ''}</div></section>`;
+}
+const RELIEF = '<svg width="0" height="0" aria-hidden="true" style="position:absolute"><filter id="relief" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix values="1 1 0 0 -.78 1 1 0 0 -.78 1 1 0 0 -.76 0 0 0 1 0"/></filter></svg>';
+const TYP = [['tyre', 'Whole tire'], ['tread', 'Tread'], ['wall', 'Sidewall']];
+const tireOn = () => !legacy() && M.tab === 'wheels' && M.part === 'tire' && !!slotInfo(tyreSlot());
+const tireX = () => { const sl = tyreSlot(), x = {tread: TREAD[sl][0], wall: TREAD[sl][1]}[M.typ]; return x && slotInfo(x) ? x : sl; };
+function wheels3Html() {
+  if (!opts('rims').length) return '<p class="empty">This car takes no wheels from the shop</p>';
+  let pick = '';
+  if (tireOn()) {
+    const x = tireX(), sl = tyreSlot(), fams = TYRE_GROUPS.map(([t]) => t).filter((t, i) => opts(x).some(p => p != null && tyreFam(nameOf(x, p)) === i)); tyFamFit(fams);
+    pick = `<section class="axle"><h4><span${tip(x === sl ? 'tyres' : M.typ)}>${END[at3()]} tire</span></h4><div class="h3-seg">${TYP.filter(([k], i) => !i || slotInfo(TREAD[sl][i - 1])).map(([k, n]) => `<button data-typ="${k}" class="${(M.typ || 'tyre') === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+      ${tyFamPick(fams)}<div id="ty-own">${tyreOwn(sl)}</div></section>`;
+  } else if (M.part) pick = wheelFind();   // first which wheels, then which design
+  return head3(false) + pick;
+}
+const suspBox = () => { const t = suspNow(), tier = (k, b, sub) => `<button class="${t === k ? 'on' : ''}" data-st-type="${k}"><b>${b}</b><span>${sub}</span></button>`;
+  return hasFit('ride') ? `<section class="axle"><h4><span${tip('susp')}>Suspension</span><small>whole car</small></h4><div class="susp">
+      ${tier('static', 'Static', range('static'))}${tier('air', 'Air Lift', range('air'))}${tier('cups', 'Air cups', range('cups'))}</div>${airy() && !legacy() ? `<div class="air-row"><button class="air-btn${M.airUp ? ' on' : ''}" data-st-air${tip('airUp')}>${M.airUp ? 'Air out' : 'Air up'}</button>
+      <span class="dim">Showing the ${M.airUp ? 'driving' : 'parked'} height · A</span></div>` : ''}</section>` : ''; };
+const stance3Html = () => `${keys3('susp').length ? head3(true) : ''}${suspBox()}${floatHtml()}${steerHtml()}<button class="mod-reset st-reset" data-st-reset${tip('resetStance')}>Reset stance</button>`;
+function strip3() {   // the row under the car, for tires: whole ones close up, or treads and sidewalls on their own
+  const x = tireX(), list = tyreList(x), now = cur(x), sl = tyreSlot(), whole = x === sl;
+  const pic = p => { if (p == null) return `<span class="wstock">${sl === 'tyres_rear' ? 'MATCH FRONT' : 'STOCK'}</span>`; if (!whole) return surfPic(x, p);
+    const id = tyrePic(M.cat, p); return id ? `<img data-rim="${id}" data-shop="shop_tire_${p.toLowerCase()}.webp" alt="">` : surfPic(x, p); };
+  return {sig: `t|${x}|${M.tyFam || ''}|${list.length}`, now, head: `<b class="wname">${esc(nameOf(x, now)).toUpperCase()}</b><span class="grow"></span><span class="wcount">${END[at3()].toUpperCase()} · ${list.length} ${whole ? 'tires' : x === TREAD[sl][0] ? 'treads' : 'sidewalls'}</span>`,
+    html: () => `<div class="wrow${whole ? '' : ' surf'}" id="wrow">${list.map(p => `<button class="wcard" data-sl="${x}" data-typick="${p ?? ''}" title="${esc(nameOf(x, p))}">${pic(p)}<span>${esc(nameOf(x, p))}</span></button>`).join('')}</div>`};
+}
+const XKEY = 'dbsl.xray', seeThrough = () => { try { return localStorage.getItem(XKEY) === '1'; } catch { return false; } };
+const canSee = () => M.tab === 'stance' && !!V.viewer?.loaded && Object.keys(V.viewer.susp.ends).length > 0;
+function see(on = seeThrough()) { try { on ? localStorage.setItem(XKEY, '1') : localStorage.removeItem(XKEY); } catch {} const x = V.viewer?.xray; if (!x || !M.cat) return; if (hasFit('ride')) x.light(undefined, undefined, suspNow()); x.set(on && canSee()); }
+window.addEventListener('dbsl-shopimg', () => { const el = document.getElementById('wstrip'); if (el) { delete el.dataset.sig; renderStrip(); } });
+window.addEventListener('dbsl-controls', () => { if (!M.car) return; if (legacy() && M.part) { pick3(null); } M.axle = null; render(); draw3d(); });
 function stanceHtml() {
-  const t = suspNow(), tier = (k, b, sub) => `<button class="${t === k ? 'on' : ''}" data-st-type="${k}"><b>${b}</b><span>${sub}</span></button>`;
   return `<p class="saved-note"><span class="saved-tag">Written to the save</span> These are the game’s own tuning options. Everything here is possible in game; some combinations are blocked on purpose.</p>
-    ${hasFit('ride') ? `<section class="axle"><h4><span${tip('susp')}>Suspension</span></h4><div class="susp">
-      ${tier('static', 'Static', range('static'))}${tier('air', 'Air Lift', range('air'))}${tier('cups', 'Air cups', range('cups'))}</div>
-</section>` : ''}
-    ${fitHtml('ride')}${liftHtml()}${fitHtml('camber')}${fitHtml('track')}
+    ${suspBox()}
+    ${fitHtml('ride')}${liftHtml()}${fitHtml('camber')}${fitHtml('track')}${steerHtml()}
     <button class="mod-reset st-reset" data-st-reset${tip('resetStance')}>Reset stance</button>`;
 }
 
@@ -240,15 +416,16 @@ function stage(sl, val) {
   render(); draw3d();
 }
 export const nameWith = (cat, sl, p) => { const M = {cat};
-  if (p == null) return REAR.includes(sl) ? 'Match front' : /^ride_height/.test(sl) ? 'Stock height' : /^wheel_camber/.test(sl) ? 'Stock camber' : /^wheel_spacing/.test(sl) ? 'Stock track' : /^(paint|respray|panel_colour)/.test(sl) ? 'Factory' : /^panel_/.test(sl) ? 'Body colour' : 'Stock';
+  if (p == null) return M.cat.slots[sl]?.stockName ? M.cat.slots[sl].stockName : REAR.includes(sl) ? 'Match front' : /^ride_height/.test(sl) ? 'Stock height' : /^wheel_camber/.test(sl) ? 'Stock camber' : /^wheel_spacing/.test(sl) ? 'Stock track' : /^(paint|respray|panel_colour)/.test(sl) ? 'Factory' : /^panel_/.test(sl) ? 'Body colour' : 'Stock';
   let n = M.cat.names[p];
-  if (!n) { const i = M.cat.slots[sl]?.options.indexOf(p); return sl.startsWith('tyres') ? `Tire ${i + 1}` : 'Option ' + (i + 1); }
+  if (!n) { const i = M.cat.slots[sl]?.options.indexOf(p); return sl.startsWith('tyres') ? `Tire ${i + 1}` : i < 0 ? 'Its own' : 'Option ' + (i + 1); }
   return n.replace(/^(Sizing|Rear): /, '').replace(/ \(second size word\)$/, '').replace(/^Rear tyre from (.*) \([0-9a-f]{8}\)$/, '$1');
 };
 const GROUP_NAMES = {highend: 'High end', hotrod: 'Hot rod', offroad: 'Off-road', lowrider: 'Lowrider', donk: 'Donk', race: 'Race', street: 'Street', muscle: 'Muscle', suv: 'SUV', steel: 'Steel'};
 const groupName = g => { if (/^motorbike_/.test(g || '')) return 'Bike ' + g.slice(10).replace(/_/g, ' ');
   const m = /^(?:uni_)?(?:(\d\d)_)?([a-z]+)$/.exec(g || ''); if (!m) return g; const w = GROUP_NAMES[m[2]] || m[2][0].toUpperCase() + m[2].slice(1); return m[1] ? `${m[1]}s ${w}` : w; };
-const opts = sl => { const x = slotInfo(sl); if (!x) return []; return [...(x.nullable ? [null] : []), ...x.options]; };
+const opts = sl => { const x = slotInfo(sl); if (!x || (sl === 'drivetrain' && !M.car.mods?.slots?.drivetrain)) return []; const own = FILED[sl] ? base(sl) : null;   // the car's own part stays on the list, or it could not be put back
+  return [...(x.nullable ? [null] : []), ...(own && !x.options.includes(own) ? [own] : []), ...x.options]; };
 const sizeNum = (sl, p) => +(/\d+/.exec(nameOf(sl, p)) || [999])[0];
 const rimGroup = p => {
   if (p == null) return 'Stock';
@@ -260,20 +437,25 @@ const rimGroup = p => {
 const CATS = {};
 export const nameOf = (sl, p) => nameWith(M.cat, sl, p);
 export const labelWith = (cat, sl) => (cat.slots[sl]?.label || sl).replace(/ \(shop\)$/, '');
-export const tabOf = sl => /^(ride_height|wheel_camber|wheel_spacing)/.test(sl) ? 'Stance' : /^(rims|rim\d_|tyres|wheel_|size_rear|camber)/.test(sl) ? 'Wheels' : /^(paint|respray|panel_)/.test(sl) ? 'Respray' : VINYL.some(([, s]) => s.includes(sl)) ? 'Vinyl' : 'Body';
+// Slots the engine files under a tab itself (garagemore): slot -> [tab, section]
+const FILED = {}, TAB_NAMES = {stance: 'Stance', tuning: 'Tuning', wheels: 'Wheels', respray: 'Respray', body: 'Body', vinyl: 'Vinyl'};
+const TUNING = [['Power', ['engine', 'boost', 'induction']], ['Drivetrain', ['drivetrain', 'transmission']]];
+export const tabOf = sl => FILED[sl] ? TAB_NAMES[FILED[sl][0]] : TUNING.some(([, s]) => s.includes(sl)) ? 'Tuning' : /^(ride_height|wheel_camber|wheel_spacing)/.test(sl) ? 'Stance' : /^(rims|rim\d_|tyres|wheel_|size_rear|camber)/.test(sl) ? 'Wheels' : /^(paint|respray|panel_)/.test(sl) ? 'Respray' : VINYL.some(([, s]) => s.includes(sl)) ? 'Vinyl' : 'Body';
 export async function catalogue(model) {
   if (CATS[model]) return CATS[model];
   const r = await api('/api/garage/mods?model=' + model);
   const slots = Object.fromEntries((r.models?.[model] || []).map(x => [x.slot, x]));
+  for (const x of Object.values(slots)) if (x.tab) FILED[x.slot] = [x.tab, x.sect];
   const byName = {};
   for (const [h, g] of Object.entries(r.groups || {})) if (r.names?.[h]) byName[r.names[h]] = g;
-  return (CATS[model] = {slots, names: r.names || {}, groups: r.groups || {}, byName, oem: r.oem || {}, treads: r.treads || null, treadFiles: r.treadFiles || {}, rimPaint: r.rimPaint || {}, palette: r.palette || []});
+  return (CATS[model] = {slots, names: r.names || {}, groups: r.groups || {}, byName, oem: r.oem || {}, treads: r.treads || null, treadFiles: r.treadFiles || {}, rimPaint: r.rimPaint || {}, palette: r.palette || [], fx: r.fx || {}, hex: r.hex || {}, plates: r.plates || [], frameSmall: r.frameSmall || {}});
 }
 
 export async function open(guid) {
   const car = (D.S.garage?.vehicles || []).find(v => v.guid === guid);
   if (!car) return;
-  M.car = car; M.draft = D.staged(car.guid); delete M.draft._stance; M.susp = null; M.liftPref = null; M.fac = null; M.pick = null; M.lib = false; M.newMats = []; M.paintOpen = null; M.cfg = null; M.prev = {}; M.airUp = false; M.split = {}; M.kbd = null; M.axle = null; M.wfilter = null; M.tyOpen = null; M.tyFam = null; M.tyMix = false; M.unlinked = REAR.some(sl => cur(sl) != null); M.group = {}; M.open = null;
+  PE.close(false);
+  M.car = car; M.cat = null; M.draft = D.staged(car.guid); delete M.draft._stance; M.susp = null; M.liftPref = null; M.fac = null; M.pick = null; M.lib = false; M.newMats = []; M.paintOpen = null; M.cfg = null; M.prev = {}; M.airUp = false; M.split = {}; M.kbd = null; M.axle = null; M.wfilter = null; M.tyOpen = null; M.tyFam = undefined; M.tyMix = false; M.part = null; M.at = 'f'; M.undo = null; M.typ = 'tyre'; M.unlinked = REAR.some(sl => cur(sl) != null); M.group = {}; M.open = null;
   document.body.classList.add('modifying');
   root.hidden = false;
   root.innerHTML = `<header class="mod-top">
@@ -282,31 +464,31 @@ export async function open(guid) {
       <span class="grow"></span><span class="mod-count" id="mod-count"></span>
       <button class="mod-reset mod-cal${calOpen() ? ' on' : ''}" data-m="calib" title="Tune how the 3D view draws every car (nothing is written)"${devMode() ? '' : ' hidden'}>Calibrate</button>
       <button class="mod-reset" data-m="reset"${tip('resetCar')}>Reset car</button></header>
-    <div class="mod-main"><div class="mod-view"><div class="mod-3d" id="mod3d"></div><div class="mod-note" id="mod-note"></div><aside class="mod-keys" id="mod-keys" aria-label="Keys"></aside></div>
+    <div class="mod-main"><div class="mod-view"><div class="mod-3d" id="mod3d"></div><div class="mod-tools" id="mod-tools" hidden></div><div class="mod-note" id="mod-note"></div></div>
       <aside class="mod-panel"><nav class="mod-tabs" id="mod-tabs"></nav><div class="mod-body" id="mod-body"><p class="empty">Loading the parts…</p></div>
         <footer class="mod-foot"><button class="confirm" data-m="confirm" id="mod-confirm"${tip('confirm')} disabled>Confirm to work order</button></footer></aside></div>`;
   calibMount();
   if (!car.modEdit || !car.mods) {
     document.getElementById('mod-body').innerHTML = `<p class="empty">This car’s parts can’t be read, so it can’t be modified.</p>`;
-    renderTabs(); draw3d(); return;
+    draw3d(); return;
   }
   try { await D.stockReady?.(car); M.cat = await catalogue(car.model); } catch (e) { document.getElementById('mod-body').innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
   if (M.car !== car) return;
-  render(); draw3d();
+  render(); draw3d(); guide(true);
 }
 function close() {
-  askDone(); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('modifying');
-  V.ctl?.abort(); V.hq = null; V.hqSig = V.hqLsig = ''; if (V.viewer) { V.viewer.dispose?.(); V.viewer = null; }
+  PE.close(false); askDone(); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('modifying');
+  V.ctl?.abort(); V.hq = null; V.hqSig = V.hqLsig = ''; if (V.viewer) { V.viewer.handles?.dispose(); V.viewer.dispose?.(); V.viewer = null; }
   M.car = null; D.renderTree();
 }
 function renderTabs() {
-  const tabs = [['wheels', 'Wheels'], ['stance', 'Stance'], ['respray', 'Respray'], ['body', 'Body'], ['vinyl', 'Vinyl']];
+  const tabs = [['wheels', 'Wheels'], ['stance', 'Stance'], ['tuning', 'Tuning'], ['respray', 'Respray'], ['body', 'Body'], ['vinyl', 'Vinyl']];
   document.getElementById('mod-tabs').innerHTML = tabs.map(([k, l, soon]) =>
     `<button data-tab="${k}" class="${M.tab === k ? 'on' : ''}"${soon ? ' disabled title="Next build"' : ''}>${l}</button>`).join('');
 }
 function renderTop() {
   if (!M.car || !M.cat) return false;
-  renderTabs(); legend(); renderStrip();
+  renderTabs(); renderStrip(); PE.draw(); see(); tools(); V.viewer?.loaded && V.viewer.render();
   const n = Object.keys(M.draft).length, d = dirty();
   document.getElementById('mod-count').textContent = d ? 'Not confirmed yet' : n ? `${n} change${n > 1 ? 's' : ''} on the work order` : '';
   const b = document.getElementById('mod-confirm'); b.disabled = !d;
@@ -316,7 +498,7 @@ function renderTop() {
 function render() {
   if (!renderTop()) return;
   const body = document.getElementById('mod-body'), y = body.scrollTop;
-  body.innerHTML = M.cfg ? `<section class="axle">${cfgHtml()}</section>` : {wheels: wheelsHtml, stance: stanceHtml, respray: resprayHtml, body: bodyHtml, vinyl: vinylHtml}[M.tab]();
+  body.innerHTML = M.cfg ? `<section class="axle">${cfgHtml()}</section>` : {wheels: () => (legacy() ? wheelsHtml() : wheels3Html()) + filedHtml('wheels'), stance: () => legacy() ? stanceHtml() : stance3Html(), tuning: tuningHtml, respray: resprayHtml, body: bodyHtml, vinyl: vinylHtml}[M.tab]();
   body.scrollTop = y;
 }
 
@@ -341,12 +523,11 @@ const tyreOwn = sl => treadOff(sl) ? `<button class="axle-link" data-tread="${sl
 const tyreTitle = () => axleNow() === 'rear' ? 'Rear tires' : cur('tyres_rear') ? 'Front tires' : 'Tires';
 function tyreHtml(sl) {
   const fields = tyreFields(sl), fams = TYRE_GROUPS.map(([t]) => t).filter((t, i) => fields.some(([x]) => opts(x).some(p => p != null && tyreFam(nameOf(x, p)) === i)));
-  if (!fams.includes(M.tyFam)) M.tyFam = null;
-  const fam = (t, l) => `<button class="rail-b${M.tyFam === t ? ' on' : ''}" data-tyfam="${t || ''}">${l}</button>`;
+  tyFamFit(fams);
   const mix = TREAD[sl].every(x => slotInfo(x) && opts(x).length > 1);
   return `<section class="axle tyres" data-tyres="${sl}"><svg width="0" height="0" aria-hidden="true"><filter id="relief" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feColorMatrix values="1 1 0 0 -.78 1 1 0 0 -.78 1 1 0 0 -.76 0 0 0 1 0"/></filter></svg>
     <h4><span id="ty-title"${tip('tyres')}>${tyreTitle()}</span></h4>
-    <div class="rail">${fam(null, 'All')}${fams.map(t => fam(t, t)).join('')}</div>
+    ${tyFamPick(fams)}
     ${fields.map(([x, label, key]) => { const open = M.tyOpen === x;
       return `<div class="ty-field${x in M.draft ? ' changed' : ''}" data-tyf="${x}"><span class="ty-l"><span${tip(key)}>${label}</span></span>
         <div class="ty-pick"><button class="ty-step" data-tystep="-1" data-sl="${x}" aria-label="Previous ${label.toLowerCase()}">‹</button><button class="ty-dd" data-tyopen="${x}" aria-expanded="${open}">${tyreHead(x)}</button><button class="ty-step" data-tystep="1" data-sl="${x}" aria-label="Next ${label.toLowerCase()}">›</button></div>
@@ -356,12 +537,13 @@ function tyreHtml(sl) {
 }
 // A pick changes the fields where they stand: the open list keeps its place and is not drawn again.
 function tyrePick(x, p) {
+  if (!legacy() && (x === 'tyres' || TREAD.tyres.includes(x))) pinTyres();
   if (p === base(x)) delete M.draft[x]; else M.draft[x] = p;
   if (TREAD[x] && M.cat.treads) treadPick(x);
   renderTop(); tyrePatch(); draw3d();
 }
 function tyrePatch() {
-  const box = root.querySelector('[data-tyres]'); if (!box) return;
+  const box = root.querySelector('[data-tyres]'), own = document.getElementById('ty-own'); if (!box) { if (own) own.innerHTML = tyreOwn(tyreSlot()); return; }
   document.getElementById('ty-title').textContent = tyreTitle();
   document.getElementById('ty-own').innerHTML = tyreOwn(box.dataset.tyres);
   box.querySelectorAll('[data-tyf]').forEach(f => { const x = f.dataset.tyf, now = cur(x);
@@ -401,12 +583,17 @@ function rearMaps() {
   }
   return (M.cat.rear = {toRear: {get: w => toRear.get(canon(w)), has: w => toRear.has(canon(w))}, toFront});
 }
-const axleNow = () => M.axle || (cur('rims_rear') ? 'front' : 'all');
+const axleNow = () => !legacy() ? (at3() === 'r' ? 'rear' : 'front') : M.axle || (cur('rims_rear') ? 'front' : 'all');
 const pickedWheel = () => rimIndex().canon(axleNow() === 'rear' ? (cur('rims_rear') ? rearMaps().toFront.get(cur('rims_rear')) ?? null : cur('rims')) : cur('rims'));
 const frontSize = () => cur('wheel_rim_size_front') ? 'wheel_rim_size_front' : 'wheel_rim_size';   // a car's own front word goes over the whole-car one
 const sizeSlot = () => axleNow() === 'rear' ? 'size_rear_test' : frontSize();
 const tyreSlot = () => axleNow() === 'rear' ? 'tyres_rear' : 'tyres';
-const wFilter = () => M.wfilter ?? ALL;
+// A bike or a quad opens on the wheels and tires made for it.
+const ownKind = () => { const k = styleOf(stockWord('rims')); return k === 'Bike' || k === 'Quad' ? k : null; };
+const wFilter = () => M.wfilter ?? ownKind() ?? ALL;
+const catPick = (attr, now, list) => `<select class="cat-sel" data-pick="${attr}" aria-label="Category">${list.map(([v, l, n]) => `<option value="${esc(v)}"${v === now ? ' selected' : ''}>${l}${n == null ? '' : ` (${n})`}</option>`).join('')}</select>`;
+const tyFamFit = fams => { if (M.tyFam === undefined) M.tyFam = ownKind(); if (!fams.includes(M.tyFam)) M.tyFam = null; };
+const tyFamPick = fams => catPick('tyfam', M.tyFam || '', [['', 'All types'], ...fams.map(t => [t, t])]);
 const STYLES = ['Street', 'Sport', 'Muscle', 'Classic', 'Off-road', 'Truck', 'Lowrider', 'Donk', 'Luxury', 'Bike', 'Quad', 'Other'];
 const STYLE_OF = {street: 'Street', race: 'Sport', muscle: 'Muscle', hotrod: 'Muscle', retro: 'Classic',
   motorbike_street: 'Bike', motorbike_scooter: 'Bike', motorbike_bicycle: 'Bike', motorbike_sports: 'Bike', motorbike_classic: 'Bike', motorbike_custom: 'Bike',
@@ -422,6 +609,7 @@ function wheelList() {
 }
 function pickWheel(w) {
   const ax = axleNow(), rm = rearMaps();
+  if (!legacy()) { if (ax === 'front') { pinWheels(); setSlot('rims', w); } else setSlot('rims_rear', w == null ? null : rm.toRear.get(w) ?? null); if (!M.part) pick3('rim'); else render(); draw3d(); return; }
   if (ax === 'all') { setSlot('rims', w); setSlot('rims_rear', null); }
   else if (ax === 'front') {
     if (!cur('rims_rear') && cur('rims')) { const r = rm.toRear.get(cur('rims')); if (r) setSlot('rims_rear', r); else D.toast('This rear wheel has no rear version: the rear follows the front'); }
@@ -471,17 +659,18 @@ function groupBoxHtml() {
       <b>${v ? FIT[k].txt(v) : FIT[k].none}</b><button data-gstep="1" data-fit="${k}" aria-label="${FIT[k].title} up">+</button></div>`; };
   return `<h5><span${tip('group')}>Wheel group</span></h5>${axleDiagram()}<div class="gb-tyres">${slotInfo(sizeSlot()) ? stepBox('rimSize', 'Rim size', esc(sizeText()), 'data-rsize', sizeEdge(-1), sizeEdge(1)) : ''}${offsetBox()}${tyre('width')}${tyre('profile')}</div>`;
 }
-function wheelsHtml() {
-  const all = opts('rims');
-  if (!all.length) return '<p class="empty">This car takes no wheels from the shop</p>';
+function wheelFind() {
   const {list} = rimIndex(), count = g => list.filter(p => g === ALL || (g === OEM ? isOem(p) : styleOf(p) === g)).length;
-  const chip = (g, label) => { const n = count(g); return n ? `<button class="rail-b${wFilter() === g && !M.q.wheels ? ' on' : ''}" data-wf="${esc(g)}">${label}<span class="n">${n}</span></button>` : ''; };
-  const ts = tyreSlot();
+  const cats = [[ALL, 'All wheels'], [OEM, 'OEM'], ...STYLES.map(g => [g, g])].map(([g, l]) => [g, l, count(g)]).filter(([, , n]) => n);
   return `<section class="axle"><h4><span${tip('wheels')}>Wheels</span></h4>
       <input class="find" type="search" placeholder="Search wheels" data-find="wheels" value="${esc(M.q.wheels || '')}">
-      <div class="rail">${chip(ALL, 'All')}${chip(OEM, 'OEM')}${STYLES.map(g => chip(g, g)).join('')}</div></section>
-    ${slotInfo(ts) ? `${tyreHtml(ts)}` : ''}
-    ${rimPaintHtml()}`;
+      ${catPick('wf', M.q.wheels ? ALL : wFilter(), cats)}</section>`;
+}
+function wheelsHtml() {
+  if (!opts('rims').length) return '<p class="empty">This car takes no wheels from the shop</p>';
+  const ts = tyreSlot();
+  return `${wheelFind()}
+    ${slotInfo(ts) ? `${tyreHtml(ts)}` : ''}`;
 }
 const ZONES = [1, 2, 3];
 const zoneNow = () => M.zone || 'all';
@@ -492,6 +681,7 @@ function zoneShown(kind) {
   const ns = zoneSlots(zoneNow()).map(i => { const p = cur(`rim${i}_${kind}`); return p == null ? null : M.cat.names[p]; });
   return ns.every(n => n === ns[0]) ? ns[0] : '';
 }
+const TIRE_COL = 'x_f3bd038d';
 function rimPaintHtml() {
   if (!zoneSlots('all').length) return '';
   const z = zoneNow(), rp = M.cat.rimPaint || {}, col = zoneShown('colour'), fin = zoneShown('finish');
@@ -503,14 +693,15 @@ function rimPaintHtml() {
     <div class="field${changed ? ' changed' : ''}"><div class="zone-tabs">${['all', ...ZONES].filter(k => k === 'all' || slotInfo(`rim${k}_colour`)).map(tab).join('')}</div>
       <button class="wp-open" data-cfopen="z${z}"><i class="cg-sw${hx ? '' : ' none'}" style="${hx ? 'background:#' + hx : ''}"></i>
         <span><b>${esc(shown)}</b><small>${esc(fin == null ? 'Stock finish' : fin === '' ? 'Mixed finishes' : fin)}</small></span><em>Change</em></button>
-      <p class="dim">Same on all four wheels: the game keeps one wheel paint per car.</p></div></section>`;
+      <p class="dim">Same on all four wheels: the game keeps one wheel paint per car.</p></div>${opts(TIRE_COL).length > 1 ? partRow(TIRE_COL) : ''}</section>`;
 }
 function setZones(kind, n) {
   for (const i of zoneSlots(zoneNow())) setSlot(`rim${i}_${kind}`, zoneOpt(`rim${i}_${kind}`, n || null));
   render(); draw3d();
 }
+const nullWheel = p => p == null && !legacy() && at3() === 'r' ? 'Match front' : nameOf('rims', p);
 function stripHead() {
-  return `<b class="wname">${esc(nameOf('rims', pickedWheel())).toUpperCase()}</b>
+  return `<b class="wname">${esc(nullWheel(pickedWheel())).toUpperCase()}</b>
       <span class="grow"></span><span class="wcount">${axleNow().toUpperCase()} · ${wheelList().length} wheels</span>`;
 }
 function stripHtml() {
@@ -518,7 +709,7 @@ function stripHtml() {
   const oemCar = Object.fromEntries(Object.entries(oem).map(([w, c]) => [rimName(w), c]));
   const isOem = p => p != null && oemNames.has(rimName(p));
   const card = p => `<button class="wcard${p === picked ? ' on' : ''}" data-wheel="${p ?? ''}" title="${esc(nameOf('rims', p))}${isOem(p) ? ' · stock on the ' + esc(oemCar[rimName(p)]) : ''}">
-      ${p == null ? '<span class="wstock">STOCK</span>' : `<img data-rim="${parseInt(p, 16) >>> 0}" alt="">`}${isOem(p) ? '<i class="oem">OEM</i>' : ''}<span>${esc(nameOf('rims', p))}</span></button>`;
+      ${p == null ? `<span class="wstock">${esc(nullWheel(p)).toUpperCase()}</span>` : `<img data-rim="${parseInt(p, 16) >>> 0}" alt="">`}${isOem(p) ? '<i class="oem">OEM</i>' : ''}<span>${esc(nullWheel(p))}</span></button>`;
   return `<div class="wstrip-h">${stripHead()}</div>
     <div class="wrow" id="wrow">${list.map(card).join('')}</div>`;
 }
@@ -538,25 +729,29 @@ function offsetBox() {
   return stepBox('offset', 'Rim offset', shown.length > 1 ? shown.map(x => x ? FIT.offset.txt(x).replace(' cm', '') : '0').join(' / ') + ' cm' : txt(v), 'data-roff', edge(-1), edge(1), real ? `On this car the ${ax === 'r' ? 'rear' : 'front'} rim moves ${real.toFixed(1)} cm ${v > 0 ? 'out' : 'in'}, because the game scales it with the tire width.` : '');
 }
 function sizeText() {
-  const sl = sizeSlot(), one = x => cur(x) == null ? null : String(sizeNum(x, cur(x)));
+  const sl = sizeSlot(), one = x => cur(x) == null ? null : /^Rim /.test(nameOf(x, cur(x))) ? sizeNum(x, cur(x)) + '%' : String(sizeNum(x, cur(x)));
   if (axleNow() === 'all' && one('size_rear_test')) return `${one(frontSize()) || 'STOCK'} / ${one('size_rear_test')}`;
   return one(sl) || (sl === 'size_rear_test' ? 'MATCH FRONT' : 'STOCK');
 }
 function renderStrip() {
   let el = document.getElementById('wstrip'), gb = document.getElementById('wgroup');
   const view = root.querySelector('.mod-view');
-  if (M.tab !== 'wheels' || !M.cat || !opts('rims').length) { el?.remove(); gb?.remove(); return; }
-  if (!gb) { gb = document.createElement('div'); gb.id = 'wgroup'; gb.className = 'wgroup'; view.append(gb); }
-  gb.innerHTML = groupBoxHtml();
+  if (M.tab !== 'wheels' || !M.cat || !opts('rims').length || !legacy() && !M.part) { el?.remove(); gb?.remove(); return; }
+  if (!legacy()) { gb?.remove(); gb = null; } else { if (!gb) { gb = document.createElement('div'); gb.id = 'wgroup'; gb.className = 'wgroup'; view.append(gb); }
+  gb.innerHTML = groupBoxHtml(); }
   if (!el) { el = document.createElement('div'); el.id = 'wstrip'; el.className = 'wstrip'; view.append(el); }
-  const list = wheelList(), sig = `${wFilter()}|${M.q.wheels || ''}|${axleNow()}|${list.length}`;
+  const ty = tireOn() ? strip3() : null, list = ty ? [] : wheelList(), sig = ty?.sig || `${wFilter()}|${M.q.wheels || ''}|${axleNow()}|${list.length}`;
+  if (ty) {
+    if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = `${RELIEF}<div class="wstrip-h"></div>${ty.html()}`; THUMBS.observe(el.querySelector('#wrow')); }
+    el.querySelectorAll('.wcard').forEach(c => c.classList.toggle('on', (c.dataset.typick || null) === ty.now)); el.querySelector('.wstrip-h').innerHTML = ty.head;
+  } else
   if (el.dataset.sig !== sig) { el.dataset.sig = sig; el.innerHTML = stripHtml(); THUMBS.observe(el.querySelector('#wrow')); }
   else {
     const picked = pickedWheel();
     el.querySelectorAll('.wcard').forEach(c => c.classList.toggle('on', (c.dataset.wheel || null) === picked));
     el.querySelector('.wstrip-h').innerHTML = stripHead();
   }
-  gb.style.bottom = el.offsetHeight + 8 + 'px';
+  if (gb) gb.style.bottom = el.offsetHeight + 8 + 'px';
   const on = el.querySelector('.wcard.on'), row = el.querySelector('#wrow');
   if (on && row) { const l = on.offsetLeft, r = l + on.offsetWidth; if (l < row.scrollLeft) row.scrollLeft = l - 8; else if (r > row.scrollLeft + row.clientWidth) row.scrollLeft = r - row.clientWidth + 8; }
 }
@@ -564,49 +759,127 @@ function renderStrip() {
 const BODY = [
   ['Front', ['bumper_f', 'splitter', 'grill', 'x_b32aea33', 'bullbars', 'skidplate', 'towing_front']],
   ['Sides', ['skirt_splitter', 'sidesteps', 'body_kit', 'wing_l', 'wing_r', 'mirrors']],
-  ['Rear', ['bumper_r', 'diffuser', 'spoiler', 'exhaust', 'towing']],
-  ['Hood and roof', ['bonnet', 'bonnet_catches', 'intakes', 'roof', 'roof_spoiler', 'roof_scoops', 'roof_attachments', 'aerials', 'aerial_mounts']],
+  ['Rear', ['bumper_r', 'diffuser', 'spoiler', 'towing']],
+  ['Exhaust', ['exhaust', 'exhaust_vfx']],
+  ['Engine', ['intakes']],
+  ['Hood and roof', ['bonnet', 'bonnet_catches', 'roof', 'roof_spoiler', 'roof_scoops', 'roof_attachments', 'aerials', 'aerial_mounts']],
   ['Truck bed', ['truckbed_accessories', 'spare_wheels', 'snorkel']],
-  ['Lighting', ['light_tint_front', 'light_tint_rear', 'indicator_tint_front', 'indicator_tint_rear', 'exhaust_vfx']],
+  ['Lighting', ['light_tint_front', 'light_tint_rear', 'indicator_tint_front', 'indicator_tint_rear']],
   ['Emissives', ['lights_front', 'lights_roof', 'lights_truckbed', 'x_a90bda68', 'lights_rims', 'lights_underglow', 'lights_interior']],
   ['Interior', ['seat_lf', 'seat_rf', 'steering', 'interior_rollcage']],
   ['Brakes', ['brakediscs', 'brakediscs_rear', 'calipers', 'calipers_rear']],
-  ['Plate', ['plate_front_rear', 'plate_base', 'plate_position']],
-  ['Performance', ['engine', 'transmission', 'boost']]];
+  ['Plate', ['plate_front_rear', 'plate_base', 'plate_position']]];
 const VINYL = [
   ['Livery', ['livery', 'x_1c85a733']],
   ['Windows', ['x_ae6293fd', 'x_574ac2cd', 'x_6ae72f96']]];
-const SHOWN = new Set([...BODY, ...VINYL].flatMap(([, s]) => s));
+const SHOWN = new Set([...[...BODY, ...VINYL, ...TUNING].flatMap(([, s]) => s), 'x_f3bd038d']);
 const label = sl => slotInfo(sl).label.replace(/ \(shop\)$/, '');
+const dot = p => M.cat.hex[p] ? `<i class="dot" style="background:#${M.cat.hex[p]}"></i>` : '';
+const fxHtml = sl => { const t = M.cat.fx[cur(sl)]; return t && t.toLowerCase() !== nameOf(sl, cur(sl)).toLowerCase() ? `<p class="dim fx">${esc(t[0].toUpperCase() + t.slice(1))}</p>` : ''; };
 function picker(sl) {
   const all = opts(sl);
-  if (all.length <= 12) return pills(sl, all);
+  if (all.length <= 12) return pills(sl, all) + fxHtml(sl);
   const q = (M.q[sl] || '').toLowerCase();
   const shown = all.filter(p => !q || nameOf(sl, p).toLowerCase().includes(q))
     .sort((a, b) => (b == null) - (a == null) || nameOf(sl, a).localeCompare(nameOf(sl, b), undefined, {numeric: true}));
   return `<input class="find" type="search" placeholder="Search ${esc(label(sl).toLowerCase())}" data-find="${sl}" value="${esc(M.q[sl] || '')}">
-    <div class="rims">${shown.map(p => `<button class="rim${p === cur(sl) ? ' on' : ''}${p === base(sl) ? ' was' : ''}" data-set="${sl}" data-v="${p ?? ''}">${esc(nameOf(sl, p))}</button>`).join('') || '<p class="dim">Nothing matches</p>'}</div>`;
+    <div class="rims">${shown.map(p => `<button class="rim${p === cur(sl) ? ' on' : ''}${p === base(sl) ? ' was' : ''}" data-set="${sl}" data-v="${p ?? ''}">${dot(p)}${esc(nameOf(sl, p))}</button>`).join('') || '<p class="dim">Nothing matches</p>'}</div>${fxHtml(sl)}`;
 }
 const partRow = sl => {
   const open = M.open === sl, ch = sl in M.draft;
   return `<div class="part${open ? ' open' : ''}${ch ? ' changed' : ''}">
-    <button class="part-h" data-part="${sl}"><span>${esc(label(sl))}${slotInfo(sl).untested ? ' <em class="dim" title="Not in this car\'s own mod list. Written as a word only; not tested in game.">untested</em>' : ''}</span><b>${esc(nameOf(sl, cur(sl)))}</b><i class="chev"></i></button>
+    <button class="part-h" data-part="${sl}"><span>${esc(label(sl))}${slotInfo(sl).untested ? ` <em class="dim" title="${sl === 'drivetrain' || sl === TIRE_COL ? 'Tried in game on one other car only.' : 'Not in this car’s own mod list. Written as a word only; not tested in game.'}">untested</em>` : ''}</span><b>${esc(nameOf(sl, cur(sl)))}</b><i class="chev"></i></button>
     ${open ? `<div class="part-b">${picker(sl)}</div>` : ''}</div>`;
 };
 const isExp = sl => !!slotInfo(sl)?.experimental;  // experimental lights (garagelights): other cars' light parts
+// A tab's own sections, then what the engine files under it: into the section of that name, else a new one.
+const filedIn = tab => { const m = new Map(); for (const sl of Object.keys(M.cat.slots)) { const f = FILED[sl]; if (f?.[0] === tab && !SHOWN.has(sl)) m.set(f[1], [...(m.get(f[1]) || []), sl]); } return m; };
+const withFiled = (tab, list) => { const m = filedIn(tab), out = list.map(([t, s]) => { const more = m.get(t) || []; m.delete(t); return [t, [...s, ...more]]; }); return [...out, ...m]; };
 const sectionsHtml = (list, empty) => list.map(([title, slots]) => {
   const here = slots.filter(sl => slotInfo(sl) && !isExp(sl) && opts(sl).length);
   return here.length ? `<section class="axle"><h4>${title}</h4>${here.map(partRow).join('')}</section>` : '';
-}).join('') || `<p class="empty">${empty}</p>`;
-const bodyHtml = () => sectionsHtml(BODY, 'No body parts on this car') + (() => {
-  const more = Object.keys(M.cat.slots).filter(sl => !SHOWN.has(sl) && !/^(rims|rim\d_|panel_|tyres|wheel_|size_rear|paint|respray|vb_|ride_height|rs_)/.test(sl)
+}).join('') || (empty ? `<p class="empty">${empty}</p>` : '');
+const filedHtml = tab => sectionsHtml(withFiled(tab, []));
+// Tuning: four rows of stages, the rarer options, and the drive type last (owner, 29 Dec 2026).
+const STAGES = [['engine', 'Engine', 'engineStage'], ['transmission', 'Transmission', 'transStage'], ['induction', 'Induction', 'induction'], ['boost', 'Nitrous', 'nitrous']];
+const numWord = {turbo: 1, torque: 2, super: 3};
+function stageName(sl, p) {
+  if (p == null) return 'Stock';
+  const n = nameOf(sl, p), m = /(?:Stage|Level) (\d)$/.exec(n);
+  if (m) return m[1];
+  const fx = M.cat.fx[p] || '', t = /turbo torque ([\d.]+)/.exec(fx), q = /torque \+(\d+)%/.exec(fx);
+  if (/^Turbo/.test(n) && t) return `Turbo ${+t[1] >= 0.4 ? 'L' : +t[1] >= 0.1 ? 'M' : 'S'}`;
+  if (/^Torque \+0/.test(n) && q) return `Intake +${q[1]}%`;
+  return n.replace(/ (Boost|Upgrade)$/, '');
+}
+const stageSize = (sl, p) => { const n = stageName(sl, p), fx = M.cat.fx[p] || ''; return p == null ? -1 : /^\d$/.test(n) ? +n : (/^Turbo/.test(n) ? numWord.turbo : /^Intake/.test(n) ? numWord.torque : numWord.super) * 1000 + 100 * (+(/turbo torque ([\d.]+)/.exec(fx) || [])[1] || 0) + (+(/torque \+(\d+)%/.exec(fx) || [])[1] || 0); };
+function stagesHtml() {
+  const rows = STAGES.filter(([sl]) => slotInfo(sl) && opts(sl).length > 1);
+  return rows.length ? `<section class="axle stages">${rows.map(([sl, l, t]) => {
+    const all = [...opts(sl)].sort((a, b) => stageSize(sl, a) - stageSize(sl, b)), at = all.indexOf(cur(sl)), num = all.every(p => p == null || /^\d$/.test(stageName(sl, p)));
+    const fx = M.cat.fx[cur(sl)] || '';
+    return `<div class="stg${sl in M.draft ? ' changed' : ''}"><div class="stg-h"><span${tip(t)}>${l}</span><b>${esc(cur(sl) == null ? 'Stock' : num ? `Stage ${stageName(sl, cur(sl))}` : stageName(sl, cur(sl)))}</b></div>
+      <div class="stg-b${num ? ' num' : ''}">${all.map((p, i) => `<button data-set="${sl}" data-v="${p ?? ''}" class="${p === cur(sl) ? 'on' : num && i < at && i ? 'under' : ''}" aria-pressed="${p === cur(sl)}">${esc(stageName(sl, p))}</button>`).join('')}</div>
+      <p class="stg-fx">${esc(fx ? fx[0].toUpperCase() + fx.slice(1) : cur(sl) == null ? 'As it left the factory' : '')}</p></div>`; }).join('')}</section>` : '';
+}
+// The drive a set gives, 0 (rear) to 100 (front), from its name.
+const shareOf = n => /RWD/.test(n) ? 0 : /FWD/.test(n) ? 100 : +(/AWD ([\d.]+)%/.exec(n) || [])[1];
+const driveSets = () => opts('drivetrain').map(w => ({w, s: shareOf(nameOf('drivetrain', w))})).filter(x => x.s >= 0).sort((a, b) => a.s - b.s);
+const driveKind = s => s === 0 ? 'rwd' : s === 100 ? 'fwd' : 'awd';
+const driveNums = w => { const m = /like the (.+): ([\d,]+) kg, ([\d,]+) Nm, (\d+)/.exec(M.cat.fx[w ?? String(M.car.model).toLowerCase()] || ''); return m && {from: m[1], n: m.slice(2).map(x => +x.replace(/,/g, ''))}; };
+const AXLES3 = k => `<svg viewBox="0 0 40 58" aria-hidden="true"><path d="M20 12v34M8 12h24M8 46h24"/>${[[4, 5, 'f'], [32, 5, 'f'], [4, 39, 'r'], [32, 39, 'r']].map(([x, y, a]) => `<rect x="${x}" y="${y}" width="5" height="14" rx="2" class="${k === 'awd' || k[0] === a ? 'go' : ''}"/>`).join('')}</svg>`;
+function driveInfo() {
+  const w = cur('drivetrain'), a = driveNums(null), b = driveNums(w);
+  if (w == null) return '<p class="stg-fx">The car’s own handling</p>';
+  if (!a || !b) return '';
+  return `<div class="drv-n">${['Weight', 'Torque', 'Top speed'].map((l, i) => { const p = Math.round((b.n[i] / a.n[i] - 1) * 100); return `<div><span>${l}</span><b class="${i && p ? p > 0 ? 'up' : 'dn' : ''}">${p > 0 ? '+' : p < 0 ? '−' : ''}${Math.abs(p)}%</b><small>${b.n[i].toLocaleString('en-US')} ${['kg', 'Nm', 'km/h'][i]}</small></div>`; }).join('')}</div>
+    <p class="stg-fx">Handling from the ${esc(b.from)}. <em class="exp">Experimental</em> tried in game on one other car only.</p>`;
+}
+function driveHtml() {
+  if (!slotInfo('drivetrain')) return '';
+  const all = driveSets(); if (all.length < 2) return '';
+  const now = all.find(x => x.w === cur('drivetrain')) || all.find(x => x.w == null), k = driveKind(now.s), own = driveKind(all.find(x => x.w == null)?.s ?? -1), awd = all.filter(x => driveKind(x.s) === 'awd');
+  return `<section class="axle drv${'drivetrain' in M.draft ? ' changed' : ''}"><h4><span${tip('driveType')}>Drive type</span></h4>
+    <div class="drv-b" role="group" aria-label="Drive type">${[['rwd', 'RWD', 'Rear'], ['awd', 'AWD', 'All four'], ['fwd', 'FWD', 'Front']].map(([t, l, sub]) => { const ok = all.some(x => driveKind(x.s) === t);
+      return `<button data-drv="${t}" class="${t === k ? 'on' : ''}" aria-pressed="${t === k}"${ok ? '' : ' disabled title="No car close enough to this one has it"'}>${AXLES3(t)}<span><b>${l}</b><small>${t === own ? 'Stock' : sub}</small></span></button>`; }).join('')}</div>
+    ${k === 'awd' ? `<div class="drv-s"><div class="drv-l"><span>Rear <b id="drv-r">${100 - now.s}%</b></span><span><b id="drv-f">${now.s}%</b> Front</span></div>
+      <div class="drv-t"><i class="end"></i><i class="end r"></i>${awd.map(x => `<i class="stop${x.w == null ? ' own' : ''}" style="left:${x.s}%"></i>`).join('')}<input type="range" min="0" max="100" step="0.5" value="${now.s}" data-drive aria-label="Power to the front wheels" aria-valuetext="${now.s}% front"${awd.length < 2 ? ' disabled' : ''}></div>
+      <p class="drv-e"><span>RWD</span><span>${awd.length < 2 ? 'Only one split fits this car' : 'Stops where the game has a split'}</span><span>FWD</span></p></div>` : ''}
+    <div id="drv-info">${driveInfo()}</div></section>`;
+}
+function driveTo(x, full = true) {
+  if (!x) return;
+  setSlot('drivetrain', x.w); if (driveKind(x.s) === 'awd') M.awd = x.s;
+  if (full) { render(); return; }
+  renderTop();
+  document.getElementById('drv-r').textContent = 100 - x.s + '%'; document.getElementById('drv-f').textContent = x.s + '%'; document.getElementById('drv-info').innerHTML = driveInfo();
+}
+const nearDrive = (list, s) => list.reduce((a, x) => Math.abs(x.s - s) < Math.abs(a.s - s) ? x : a, list[0]);
+const tuningHtml = () => { const st = new Set([...STAGES.map(x => x[0]), 'drivetrain']);
+  const html = driveHtml() + stagesHtml() + sectionsHtml(withFiled('tuning', TUNING).map(([t, s]) => [t === 'Power' ? 'More power' : t, s.filter(x => !st.has(x))]));
+  return html ? html + '<p class="dim">Numbers come from the game’s own files. Not shown in 3D.</p>' : '<p class="empty">Nothing to tune on this car</p>'; };
+// The painted details: one group at a time, there are over a hundred.
+function detailsHtml() {
+  const groups = [...filedIn('respray')].filter(([, s]) => s.some(sl => opts(sl).length > 1));
+  if (!groups.length) return '';
+  const order = ['Trim', 'Wheels', 'Engine', 'Chassis', 'Interior', 'Textiles'];
+  groups.sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
+  const on = groups.find(([t]) => t === M.detail) || groups[0];
+  return `<section class="axle"><h4><span${tip('details')}>Details</span></h4>
+    <div class="pills dt-tabs">${groups.map(([t, s]) => { const n = s.filter(sl => sl in M.draft).length; return `<button class="pill${t === on[0] ? ' on' : ''}" data-detail="${t}">${t}${n ? ` · ${n}` : ''}</button>`; }).join('')}</div>
+    ${on[1].filter(sl => opts(sl).length > 1).map(partRow).join('')}</section>`;
+}
+// The plate is edited on the car itself; the rows stay for a car with no 3D model.
+const canPlate = () => !!(V.viewer?.loaded && V.viewer.plates.spots.length && slotInfo('plate_front_rear') && opts('plate_front_rear').length > 1);
+const bodyHtml = () => sectionsHtml(withFiled('body', canPlate() ? BODY.filter(([t]) => t !== 'Plate') : BODY), 'No body parts on this car') + (canPlate() ? `<section class="axle"><h4>Plate</h4><button class="axle-link${['plate_front_rear', 'plate_base', '_plate'].some(k => k in M.draft) ? ' on' : ''}" data-look="plate">Edit the plate on the car</button></section>` : '') + (() => {
+  const more = Object.keys(M.cat.slots).filter(sl => !SHOWN.has(sl) && !FILED[sl] && !/^(rims|rim\d_|panel_|tyres|wheel_|size_rear|paint|respray|vb_|ride_height|rs_)/.test(sl)
     && !/^Hidden slot/.test(slotInfo(sl).label) && !isExp(sl) && opts(sl).length);
   return more.length ? `<section class="axle"><h4><span${tip('more')}>More</span></h4>${more.map(partRow).join('')}</section>` : '';
 })() + (() => {
   const exp = expHash() ? Object.keys(M.cat.slots).filter(sl => isExp(sl) && opts(sl).length) : [];
   return exp.length ? `<section class="axle"><h4>Experimental lights</h4><p class="dim">Light parts from other cars' tuning lists, written to the save. Not tested in game and not shown in 3D.</p>${exp.map(partRow).join('')}</section>` : '';
 })();
-const vinylHtml = () => sectionsHtml(VINYL, 'No liveries or stickers on this car');
+const vinylHtml = () => sectionsHtml(withFiled('vinyl', VINYL), 'No liveries or stickers on this car');
 
 const RS_FIRST = ['rs_body', 'rs_e68e11f7', 'rs_6de8311a', 'rs_8de64860'];
 const SIDES = {'v:df_d': ['panel_doors_front', 'Driver door', 'rs_e68e11f7', 'Left door'], 'v:df_p': ['panel_doors_front', 'Passenger door', 'rs_e68e11f7', 'Right door'],
@@ -773,7 +1046,7 @@ function resprayHtml() {
     <p class="dim cg-tip">${M.pick ? `Moving ${esc(partLabel(M.pick))}: click a card or a material. Click it again to cancel.` : 'Drag a part to another card, or click it and then the card. ✎ sets a colour and its finish.'}</p>
     <div class="cgs">${groupsNow().map(groupCard).join('')}
     <button class="cg-add" data-lib="1"><i>+</i>${M.pick ? 'More materials for this part' : 'Add material'}</button></div>
-    ${M.lib ? libraryHtml() : ''}</section>` : '<section class="axle"><h4>Colours and materials</h4><p class="dim">No paintable parts on this car</p></section>';
+    ${M.lib ? libraryHtml() : ''}</section>${rimPaintHtml()}${detailsHtml()}` : '<section class="axle"><h4>Colours and materials</h4><p class="dim">No paintable parts on this car</p></section>' + rimPaintHtml() + detailsHtml();
 }
 function movePart(sl, mat) {
   if (!fits(sl, mat)) return toast(`The ${partLabel(sl).toLowerCase()} doesn’t come in ${mat.toLowerCase()}`);
@@ -819,8 +1092,11 @@ root.addEventListener('click', e => {
     else if ('cfc' in d) return cfgPickColour(d.cfc || null, d.hex);
     else if (d.cff) return cfgPickFinish(d.cff);
     else if (d.cft) M.cfgType = d.cft;
-    render(); document.getElementById('mod-body').scrollTop = 0; return; }
+    if (d.cfopen) M.cfTop = document.getElementById('mod-body').scrollTop;
+    render(); document.getElementById('mod-body').scrollTop = d.cf === 'close' ? M.cfTop || 0 : 0; return; }
   if (M.tab !== 'respray') return;
+  const dt = e.target.closest('[data-detail]');
+  if (dt) { e.stopImmediatePropagation(); M.detail = dt.dataset.detail; M.open = null; render(); return; }
   const chip = e.target.closest('[data-chip]');
   if (chip) { e.stopImmediatePropagation(); M.pick = M.pick === chip.dataset.chip ? null : chip.dataset.chip; render(); return; }
   const ph = e.target.closest('[data-paint]');
@@ -852,16 +1128,25 @@ root.addEventListener('click', e => {
   if (t.dataset.m === 'keep') { askDone(); return; }
   if (t.dataset.m === 'calib') { calToggle(); t.classList.toggle('on', calOpen()); calibMount(); return; }
   if (t.dataset.m === 'reset') {
-    const keep = Object.fromEntries(Object.entries(M.draft).filter(([k]) => k.startsWith('_') && k !== '_stance'));
-    if (Object.keys(keep).length !== Object.keys(M.draft).length) { M.draft = keep; M.unlinked = false; render(); draw3d(); } return; }
+    const keep = Object.fromEntries(Object.entries(M.draft).filter(([k]) => k.startsWith('_') && k !== '_stance' && k !== '_plate'));
+    if (D.staged(M.car.guid)._plate) keep._plate = D.staged(M.car.guid)._plate;
+    if (Object.keys(keep).length !== Object.keys(M.draft).length) { M.draft = keep; M.unlinked = false; PE.close(); plateTag(); render(); draw3d(); } return; }
   if (t.dataset.m === 'link') {
     if (M.unlinked) { M.unlinked = false; for (const sl of REAR) { if (base(sl) == null) delete M.draft[sl]; else M.draft[sl] = null; } }
     else M.unlinked = true;
     render(); draw3d(); return;
   }
-  if (t.dataset.tab) { M.tab = t.dataset.tab; M.open = null; M.cfg = null; render(); document.getElementById('mod-body').scrollTop = 0; return; }
+  if (t.dataset.h3ax) { pick3(M.part || (M.tab === 'stance' ? 'susp' : 'rim'), t.dataset.h3ax); return; }
+  if (t.dataset.h3part) { pick3(t.dataset.h3part); return; }
+  if (t.dataset.h3s) { step3(t.parentNode.dataset.h3k, +t.dataset.h3s); return; }
+  if ('h3copy' in t.dataset) { copy3(); return; }
+  if ('h3stock' in t.dataset) { stockPair3(); return; }
+  if ('h3undo' in t.dataset) { undo3(); return; }
+  if (t.dataset.typ) { M.typ = t.dataset.typ; M.tyFam = undefined; render(); return; }
+  if (t.dataset.tab) { goTab(t.dataset.tab); document.getElementById('mod-body').scrollTop = 0; return; }
   if (t.dataset.part) { M.open = M.open === t.dataset.part ? null : t.dataset.part; render(); return; }
   if (t.dataset.group) { M.group[t.dataset.sl] = t.dataset.group; M.q[t.dataset.sl] = ''; if (/^rims/.test(t.dataset.sl)) M.kbd = t.dataset.sl; render(); return; }
+  if (t.dataset.drv) { const l = driveSets().filter(x => driveKind(x.s) === t.dataset.drv); driveTo(l.find(x => x.w == null) || nearDrive(l, M.awd ?? 35)); return; }
   if (t.dataset.tread) { treadSet(t.dataset.tread); render(); draw3d(); return; }
   if (t.dataset.set) { if (/^rims/.test(t.dataset.set)) M.kbd = t.dataset.set; stage(t.dataset.set, t.dataset.v || null); }
   if (t.dataset.stType) {
@@ -872,21 +1157,21 @@ root.addEventListener('click', e => {
     if (RIDE.tierOf(x) !== M.susp) fitRide();
     setStance(stanceNow()); }
   if ('stAir' in t.dataset) { airToggle(); return; }
+  if ('stTurn' in t.dataset) { turnWheels(); return; }
+  if ('steer' in t.dataset) { setSlot(STEER, t.dataset.steer || null); render(); draw3d(); turnWheels(true); return; }
   if (t.dataset.liftStep) { liftStep(t.dataset.ax, +t.dataset.liftStep); return; }
   if ('liftLink' in t.dataset) { if (liftLinked()) M.split.lift = true; else { const L = liftList('both'), [lf] = liftPair(); M.split.lift = false; if (L.length) setLift('both', L.includes(lf) ? lf : L[0]); } render(); return; }
   if ('stLink' in t.dataset) { const s = stanceNow(); s.link = !s.link; if (!s.link) s.r = {...s.f}; setStance(s); }
-  if ('stReset' in t.dataset) { for (const sl of FIT_SLOTS) delete M.draft[sl]; M.split = {}; M.susp = null; M.liftPref = null; setStance(structuredClone(STANCE0)); }
+  if ('stReset' in t.dataset) { for (const sl of [...FIT_SLOTS, STEER]) delete M.draft[sl]; M.split = {}; M.susp = null; M.liftPref = null; setStance(structuredClone(STANCE0)); }
   if (t.dataset.step) { fitStep(t.dataset.fit, t.dataset.ax, +t.dataset.step); return; }
   if (t.dataset.axle) { M.axle = t.dataset.axle; render(); return; }
   if (t.dataset.zone) { M.zone = t.dataset.zone === 'all' ? 'all' : +t.dataset.zone; render(); return; }
   if ('rimc' in t.dataset) { setZones('colour', t.dataset.rimc); return; }
   if ('rimf' in t.dataset) { setZones('finish', t.dataset.rimf); return; }
-  if (t.dataset.wf) { M.wfilter = t.dataset.wf; M.q.wheels = ''; render(); return; }
   if ('wheel' in t.dataset) { pickWheel(t.dataset.wheel || null); return; }
   if (t.dataset.rsize) { stepSize(+t.dataset.rsize); return; }
   if (t.dataset.roff) { fitStep('offset', {all: 'both', front: 'f', rear: 'r'}[axleNow()], +t.dataset.roff); return; }
   if (t.dataset.tyopen) { M.tyOpen = M.tyOpen === t.dataset.tyopen ? null : t.dataset.tyopen; render(); tyreShow(); return; }
-  if ('tyfam' in t.dataset) { M.tyFam = t.dataset.tyfam || null; render(); tyreShow(); return; }
   if ('tymix' in t.dataset) { M.tyMix = !M.tyMix; M.tyOpen = null; render(); return; }
   if (t.dataset.tystep) { tyreStep(t.dataset.sl, +t.dataset.tystep); return; }
   if ('typick' in t.dataset) { tyrePick(t.dataset.sl, t.dataset.typick || null); return; }
@@ -895,12 +1180,20 @@ root.addEventListener('click', e => {
     setStance(stanceNow());
   }
 });
-root.addEventListener('change', e => { const s = e.target.closest('[data-sel]'); if (s) stage(s.dataset.sel, s.value || null); });
+root.addEventListener('keydown', e => { const r = e.target.closest?.('[data-drive]'); if (!r || !/^(Arrow|Page|Home|End)/.test(e.key)) return;
+  e.preventDefault(); e.stopPropagation(); const l = driveSets().filter(x => driveKind(x.s) === 'awd'), i = l.findIndex(x => x.w === cur('drivetrain')), up = /Right|Up/.test(e.key);
+  const x = e.key === 'Home' ? l[0] : e.key === 'End' ? l.at(-1) : l[Math.max(0, Math.min(l.length - 1, i + (up ? 1 : -1)))]; r.value = x.s; driveTo(x, false); });
+root.addEventListener('change', e => { if (e.target.closest('[data-drive]')) return;
+  const c = e.target.closest('[data-pick]');
+  if (c) { if (c.dataset.pick === 'wf') { M.wfilter = c.value; M.q.wheels = ''; render(); } else { M.tyFam = c.value || null; render(); tyreShow(); } root.querySelector(`[data-pick="${c.dataset.pick}"]`)?.focus(); return; }
+  const s = e.target.closest('[data-sel]'); if (s) stage(s.dataset.sel, s.value || null); });
 root.addEventListener('input', e => {
+  const dr = e.target.closest('[data-drive]');
+  if (dr) { const x = nearDrive(driveSets().filter(y => driveKind(y.s) === 'awd'), +dr.value); dr.value = x.s; dr.setAttribute('aria-valuetext', x.s + '% front'); if (x.w !== cur('drivetrain')) driveTo(x, false); return; }
   const lf = e.target.closest('[data-lift]');
   if (lf) { const ax = lf.dataset.ax, L = liftList(ax)[+lf.value]; M.kbd = 'lift:' + ax; if (L != null) setLift(ax, L); root.querySelector(`[data-lift][data-ax="${ax}"]`)?.focus(); return; }
   const fd = e.target.closest('[data-fit]');
-  if (fd) { M.kbd = `fit:${fd.dataset.fit}:${fd.dataset.ax}`; root.querySelectorAll('.slide.kbd').forEach(x => x.classList.remove('kbd')); fd.closest('.slide')?.classList.add('kbd'); legend();
+  if (fd) { M.kbd = `fit:${fd.dataset.fit}:${fd.dataset.ax}`; root.querySelectorAll('.slide.kbd').forEach(x => x.classList.remove('kbd')); fd.closest('.slide')?.classList.add('kbd');
     const k = fd.dataset.fit, ax = fd.dataset.ax, [all, f, r] = FIT[k].slots, list = fitList(k, ax === 'both' ? all : ax === 'f' ? f : r), x = list[+fd.value];
     setFit(k, ax, x.v); document.getElementById(`fit-${k}-${ax}`).textContent = fitText(k, x, ax);
     const lb = k === 'ride' && document.getElementById('lift-box'); if (lb) lb.outerHTML = liftHtml();
@@ -923,14 +1216,25 @@ function askNext() {
 }
 function askDone() { document.getElementById('mod-ask')?.remove(); }
 window.addEventListener('dbsl-modify', e => open(e.detail));
-const TABS = ['wheels', 'stance', 'respray', 'body', 'vinyl'];
+const TABS = ['wheels', 'stance', 'tuning', 'respray', 'body', 'vinyl'];
 window.addEventListener('keydown', e => {
   if (!M.car || !M.cat || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest?.('input:not([type=range]), textarea, select') || document.querySelector('.ask, .dlg:not([hidden]), .wo:not([hidden])')) return;
+  if (/^[oOuU]$/.test(e.key) && !e.repeat && !document.querySelector('.overlay:not([hidden])')) { look(/o/i.test(e.key) ? 'doors' : 'under'); return; }
+  if (/^[tT]$/.test(e.key) && !e.repeat && !document.querySelector('.overlay:not([hidden])')) { if (canTurn()) turnWheels(); return; }
   if (/^[aA]$/.test(e.key) && M.tab === 'stance' && airy() && !e.target.closest?.('input:not([type=range])')) { airToggle(); return; }
-  if (/^[1-5]$/.test(e.key) && !e.target.closest?.('input')) { M.tab = TABS[+e.key - 1]; M.open = null; render(); legend(); return; }
+  if (/^[1-6]$/.test(e.key) && !e.target.closest?.('input')) { goTab(TABS[+e.key - 1]); return; }
+  if (/^[sS]$/.test(e.key) && !e.repeat && canSee()) { see(!seeThrough()); tools(); return; }
+  if (!legacy() && /^(wheels|stance)$/.test(M.tab) && !e.target.closest?.('input, select')) {
+    if (/^[xX]$/.test(e.key) && M.part) { pick3(M.part, other(at3())); return; }
+    const d = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key], h = V.viewer?.handles, k = h && (h.hot || h.key); if (!d) return;
+    e.preventDefault();
+    if (M.tab === 'wheels' && /Left|Right/.test(e.key)) { if (tireOn()) tyreStep(tireX(), d); else if (M.part) stepWheel(d); } else if (M.part && k) step3(k, d);
+    else if (M.part) step3({rim: 'size', tire: 'profile', susp: 'ride'}[M.part], d);
+    return;
+  }
   if (M.tab === 'wheels' && /^(x|X)$/.test(e.key) && !e.target.closest?.('input')) { M.axle = AXLES[(AXLES.indexOf(axleNow()) + 1) % 3]; render(); return; }
-  if (M.tab === 'wheels' && /^Arrow/.test(e.key) && !e.target.closest?.('input')) {
+  if (M.tab === 'wheels' && /^Arrow/.test(e.key) && !e.target.closest?.('input, select')) {
     e.preventDefault();
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') stepWheel(e.key === 'ArrowRight' ? 1 : -1); else stepSize(e.key === 'ArrowUp' ? 1 : -1);
     return;
@@ -942,22 +1246,57 @@ window.addEventListener('keydown', e => {
   if (M.tab === 'stance' && M.kbd.startsWith('fit:')) { e.preventDefault(); const [, k, ax] = M.kbd.split(':'); fitStep(k, ax, up ? 1 : -1); return; }
 });
 function airToggle() { M.airUp = !M.airUp; stanceChanged(); render(); }
-function legend() {
-  const el = document.getElementById('mod-keys'); if (!el) return;
-  const wheel = M.tab === 'wheels', fit = M.tab === 'stance' && /^(fit|lift):/.test(M.kbd || '');
-  const row = (keys, what, on) => `<div class="kl-row${on ? ' on' : ''}"><span class="kl-keys">${keys.map(k => `<kbd>${k}</kbd>`).join('')}</span><span>${what}</span></div>`;
-  const tab = {
-    wheels: `<h5>Wheels</h5>${row(['←', '→'], 'Browse wheels', wheel)}${row(['↑', '↓'], 'Rim size', wheel)}${row(['X'], 'Wheel group', wheel)}`,
-    stance: `<h5>Stance</h5>${fit ? '' : '<p>Click a slider first</p>'}${row(['←', '→'], 'One step', fit)}${row(['↑', '↓'], 'One step', fit)}${row(['−', '+'], 'Buttons beside each slider', true)}${airy() ? row(['A'], 'Air up / air out', true) : ''}`}[M.tab] || '';
-  el.innerHTML = `${tab}<h5>Anywhere</h5>${row(['1', '–', '5'], 'Switch tab', true)}${row(['Esc'], 'Back to the garage', true)}${row(['Drag'], 'Turn the car', true)}${row(['Scroll'], 'Zoom', true)}`;
+// How the editor works: shown when a car is opened, until the player says not to.
+const GKEY = 'dbsl.guide', guideOff = () => { try { return localStorage.getItem(GKEY) === 'off'; } catch { return false; } };
+function guide(auto) {
+  if (auto && guideOff() || document.getElementById('mod-guide')) return;
+  const d3 = !legacy(), el = Object.assign(document.createElement('div'), {id: 'mod-guide', className: 'dlg'});
+  const step = (n, t, x) => `<li><i>${n}</i><div><b>${t}</b><span>${x}</span></div></li>`, k = (...x) => x.map(y => `<kbd>${y}</kbd>`).join(''), row = (keys, what) => `<div>${keys}<span>${what}</span></div>`;
+  el.innerHTML = `<div class="dlg-card guide" role="dialog" aria-modal="true" aria-labelledby="guide-t"><h3 id="guide-t">How to customize your car</h3>
+    <ol>${step(1, 'Pick a tab', 'Wheels, Stance, Tuning, Respray, Body or Vinyl.')}
+      ${d3 ? step(2, 'Click the part on the car', 'On Wheels: a front or rear rim or tire. On Stance: a front or rear wheel.') + step(3, 'Drag the arrows', 'Or use − and + in the panel. Double-click an arrow for stock.')
+      : step(2, 'Pick front, rear or all', 'Wheels and Stance can be set per pair.') + step(3, 'Move the sliders', 'Or use − and + beside them.')}
+      ${step(4, 'Confirm to work order', 'Your save changes only when you apply the work order.')}</ol>
+    <h5>Look around</h5><div class="guide-k">${row(k('Drag'), 'Turn the car')}${row(k('Scroll'), 'Zoom')}${row(k('Click'), 'Open a door')}${row(k('O'), 'All doors')}${row(k('U'), 'Underside')}${row(k('T'), 'Turn the wheels')}${row(k('S'), 'See-through (Stance)')}${row(k('A'), 'Air up or out (Stance)')}${row(k('←', '→'), d3 ? 'Next wheel or tire' : 'Next wheel')}${row(k('X'), d3 ? 'Front or rear' : 'Wheel group')}${row(k('1', '–', '6'), 'Switch tab')}${row(k('Esc'), 'Back')}</div>
+    <div class="dlg-btns"><button class="left" data-guide="off">Don’t show again</button><button class="primary" data-guide="close">Close</button></div></div>`;
+  root.append(el); el.querySelector('.primary').focus();
 }
-window.addEventListener('keydown', e => { if (e.key === 'Escape' && M.car && M.tab === 'wheels' && M.tyOpen) { M.tyOpen = null; render(); return; }
+function guideClose(off) { if (off) try { localStorage.setItem(GKEY, 'off'); } catch {} document.getElementById('mod-guide')?.remove(); }
+root.addEventListener('click', e => { const b = e.target.closest('[data-guide]'); if (b?.dataset.guide === 'open') { b.blur(); guide(); } else if (b) guideClose(b.dataset.guide === 'off'); else if (e.target.id === 'mod-guide') guideClose(); });
+window.addEventListener('keydown', e => { if (!document.getElementById('mod-guide')) return; if (e.key === 'Escape') { e.preventDefault(); guideClose(); } if (!/^(Tab|Enter| )$/.test(e.key)) e.stopImmediatePropagation(); }, true);
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && M.car && M.part && !legacy() && !document.querySelector('.overlay:not([hidden]), .dlg:not([hidden]), .wo:not([hidden]), .ask')) { pick3(null); return; }
+  if (e.key === 'Escape' && M.car && M.tab === 'wheels' && M.tyOpen) { M.tyOpen = null; render(); return; }
   if (e.key === 'Escape' && M.car && !document.querySelector('.overlay:not([hidden]), .wo:not([hidden])')) root.querySelector('[data-m=back]')?.click(); });
 
 const V = {viewer: null, ctl: null, hq: null, hqSig: '', hqLsig: ''};
 D.view3d = () => V.viewer;
 D.modState = () => M;
-const viewer = async () => { if (!V.viewer) { const mod = await import('./viewer3d.js'); V.viewer = new mod.Showroom(document.getElementById('mod3d'), {quality: 'web'}); } return V.viewer; };
+const viewer = async () => { if (!V.viewer) { const mod = await import('./viewer3d.js'); V.viewer = new mod.Showroom(document.getElementById('mod3d'), {quality: 'web'}); V.viewer.handles = new Handles(V.viewer, API3); } return V.viewer; };
+// Looking only: doors and the underside never touch the work order.
+function tools() {
+  const el = document.getElementById('mod-tools'), v = V.viewer; if (!el) return;
+  el.hidden = !v?.loaded;
+  if (el.hidden) return;
+  el.innerHTML = `${canSee() ? `<button data-look="see" class="${seeThrough() ? 'on' : ''}"${tip('see')} aria-pressed="${seeThrough()}">See-through</button>` : ''}${v.doors.list.length ? `<button data-look="doors" class="${v.doors.anyOpen ? 'on' : ''}">${v.doors.anyOpen ? 'Close all' : 'Open all'}</button>` : ''}<button data-look="under" class="${v.under ? 'on' : ''}">Underside</button>${canPlate() ? `<button data-look="plate" class="${PE.isOpen ? 'on' : ''}">Plate</button>` : ''}${canTurn() ? `<button data-look="turn" class="${v.steer.on ? 'on' : ''}">Turn wheels</button>` : ''}<button data-guide="open" title="How to customize your car" aria-label="Help">?</button>`;
+}
+// The angle on the car changed some other way (a reset, a kit): wheels already turned follow it.
+function turnSync() { plateSync(); const s = V.viewer?.steer; if (s) s.set(s.on, lockNow()); }
+function look(what) { const v = V.viewer; if (!v?.loaded) return; if (what === 'see') { see(!seeThrough()); return tools(); } if (what === 'plate') { if (PE.isOpen) PE.close(); else if (canPlate()) { if (M.part) pick3(null, at3(), false); PE.open('r'); } return tools(); } if (what === 'turn') return turnWheels(); if (what === 'doors') v.doors.all(); else v.setUnder(!v.under); tools(); }
+// Plate text: the work order's, else the car's own.
+const tidy = t => String(t || '').replace(/\s+/g, ' ').trim();
+const plateSaved = () => { const s = D.sent(M.car.guid); return tidy(s._plate ?? (M.car._rep || M.car._addOf ? '' : M.car._plate0 ?? M.car.plate)); };
+const plateNow = () => tidy(M.draft._plate ?? plateSaved());
+const PE = plateEditor({root, esc, viewer: () => V.viewer, cat: () => M.cat, slot: sl => slotInfo(sl), opts: sl => opts(sl), cur: sl => cur(sl), name: (sl, w) => nameOf(sl, w), check: plateErr,
+  set: (sl, w) => setSlot(sl, w), changed: () => { render(); draw3d(); }, done: () => tools(), text: () => plateNow(), saved: () => plateSaved(), canText: () => !!(M.car.plateEdit || M.car._rep || M.car._addOf),
+  setText: t => { if (!t || t === plateSaved()) delete M.draft._plate; else M.draft._plate = t; plateTag(); renderTop(); }});
+function plateTag() { const el = root.querySelector('.mod-title .plate'); if (el) el.textContent = plateNow(); }
+function plateSync() { const P = V.viewer?.plates; if (!P || !M.cat) return; P.on = canPlate(); P.setText(PE.typing || plateNow()); P.place(); }
+root.addEventListener('dbsl-plate', e => { if (canPlate()) { PE.open(e.detail); tools(); } });
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && PE.isOpen && !document.querySelector('.dlg:not([hidden]), .wo:not([hidden])')) { e.stopImmediatePropagation(); PE.close(); tools(); } }, true);
+// A value in the panel points at its handle, and lights its parts, like the handle itself.
+root.addEventListener('pointerover', e => { const h = V.viewer?.handles; if (e.pointerType === 'touch' || !h || h.drag || !M.part) return; const k = e.target.closest?.('.h3-val')?.dataset.h3k || null; if (e.target.tagName !== 'CANVAS' && k !== h.hot) h.setHot(k); });
+root.addEventListener('dbsl-doors', tools);
+root.addEventListener('click', e => { const b = e.target.closest('[data-look]'); if (b) { look(b.dataset.look); b.blur(); } });
 const paintOf = staged => {
   const at = sl => { const p = sl in staged ? staged[sl] : base(sl); return p && M.cat ? M.cat.names[p] || '' : ''; }, o = {};
   [['P', 1], ['S', 2], ['T', 3]].forEach(([k, i]) => { const h = M.prev?.[i] ? '#' + M.prev[i] : SWATCH[at('paint_ch' + i)], f = FIN_LOOK(at('paint_fin' + i));
@@ -1004,6 +1343,7 @@ async function drawHQ(car, staged, note) {
   if (!asset) return false;
   const d = await HQ.data(asset);
   if (M.car !== car) return true;
+  HQ.platesIn(d, M.cat?.plates, M.cat?.frameSmall);
   const saved = Object.fromEntries(Object.entries(car.mods?.slots || {}).map(([sl, x]) => [sl, x?.part]));
   const picks = Object.fromEntries(Object.entries(staged).filter(([k]) => !/^(ride_height|wheel_camber|wheel_spacing|wheel_rim_offset|wheel_width|wheel_size|rims_rear|tyres_rear$|size_rear_test)/.test(k)));
   M.fac = factoryStance(d);
@@ -1027,7 +1367,7 @@ async function drawHQ(car, staged, note) {
   if (vw.loaded && V.hqSig === sp.sig + car.guid) {
     if (V.hqFsig !== sp.fsig && vw.mmRefit(sp.look)) V.hqFsig = sp.fsig;
     if (V.hqLsig !== sp.lsig) { V.hqLsig = sp.lsig; vw.mmRelook(sp.look); }
-    if (V.hqFsig === sp.fsig) return true;
+    if (V.hqFsig === sp.fsig) { turnSync(); return true; }
   }
   V.ctl?.abort();
   const c = V.ctl = new AbortController(), first = !vw.loaded;
@@ -1035,7 +1375,7 @@ async function drawHQ(car, staged, note) {
   V.loading = true;
   try { await vw.loadHQ(sp, {signal: c.signal, keepView: !first, onProgress: (g, t) => { if (first && !c.signal.aborted && t) note.textContent = `Loading ${Math.round(100 * g / t)}%`; }}); } finally { V.loading = false; }
   if (c.signal.aborted) return true;
-  vw.loaded = true; V.hqSig = sp.sig + car.guid; V.hqLsig = sp.lsig; V.hqFsig = sp.fsig;
+  vw.loaded = true; see(); tools(); turnSync(); V.hqSig = sp.sig + car.guid; V.hqLsig = sp.lsig; V.hqFsig = sp.fsig;
   note.textContent = [sp.missing.length ? `${sp.missing.length} part${sp.missing.length > 1 ? 's' : ''} not in the model pack` : '', sp.look.paintUnknown ? 'Paint colour is a guess' : ''].filter(Boolean).join(' · ');
   return true;
 }
@@ -1058,4 +1398,9 @@ async function draw3dNow(retry = true) {
     note.textContent = '3D unavailable: ' + (e?.message || e);
   }
 }
+// In the workshop, engine parts are looked at with the hood open.
+root.addEventListener('click', e => {
+  const s = V.viewer?.shop, b = s?.on && e.target.closest?.('[data-set], [data-tab], [data-detail]'); if (!b) return;
+  if (/^(engine|induction|boost)$/.test(b.dataset.set || '') || b.dataset.detail === 'Engine') s.focus('engine'); else if (b.dataset.tab || b.dataset.detail) s.focus(null);
+});
 window.addEventListener('resize', () => V.viewer?.resize?.());

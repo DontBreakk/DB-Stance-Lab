@@ -17,7 +17,7 @@ function settle(guid) { delete W.held[guid]; for (const id of [...W.crossed]) if
 const STAGES = {patching: 'Writing the save…', decrypting: 'Opening the target slot…', ready_to_upload: 'Ready to send', local_saved: 'Saved', encrypting: 'Encrypting…',
   importing: 'Preparing…', preparing: 'Preparing…', waiting_console: 'Waiting for the PS5…', need_power: 'Press the PS5 power button once, briefly',
   transferring: 'Sending to the PS5…', waiting_receipts: 'Finishing…', uploaded: 'Sent', key_rate_wait: 'Waiting for GarlicSaves…', key_retry: 'Retrying…'};
-const TAB_ORDER = ['Garage', 'Wheels', 'Stance', 'Respray', 'Body', 'Vinyl'];
+const TAB_ORDER = ['Garage', 'Wheels', 'Stance', 'Tuning', 'Respray', 'Body', 'Vinyl'];
 const QTY = {rims_rear: 2, size_rear_test: 2, tyres_rear: 2, wheel_colour: 4, wheel_finish: 4, camber: 4, respray_wheel_brake_caliper: 4,
   calipers: 2, calipers_rear: 2, brakediscs: 2, brakediscs_rear: 2, mirrors: 2, respray_ext_mirrors: 2, light_tint_front: 2,
   light_tint_rear: 2, lights_front: 2, plate_front_rear: 2, plate_base: 2, skirt_splitter: 2, sidesteps: 2, x_b32aea33: 2,

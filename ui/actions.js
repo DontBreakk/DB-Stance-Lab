@@ -5,7 +5,7 @@ dlg.className = 'dlg'; dlg.hidden = true;
 document.body.append(dlg);
 const A = {v: null, act: '', step: 0, q: '', gp: null, model: null, plate: '', type: 'std', cls: '', spot: null};
 
-function plateErr(p) {
+export function plateErr(p) {
   if (!p) return '';
   if (/^ | $/.test(p)) return 'No space at the start or end';
   const g = p.split(/ +/);
