@@ -153,6 +153,8 @@ def build(src, out):
     os.replace(out + '.part', out)
     print('done: %d files, %d textures (%.0f MB), %s is %.0f MB' % (len(items), len(textures), sum(textures.values()) / 1e6,
                                                                     out, os.path.getsize(out) / 1e6))
+    import rimzones
+    rimzones.fix(src, out)
 
 
 def _index_add(ix_bytes, names):
@@ -204,7 +206,8 @@ def add(pack, paths):
                     dst.write(chunk)
         for name, data in new.items():
             deflate = name.endswith(('.json', '.glb'))
-            zout.writestr(zipfile.ZipInfo('mm-hq/' + name, (2026, 1, 1, 0, 0, 0)), data,
+            at = have[name].filename if name in have else 'mm-hq/' + name       # new ones: sortpack.py puts them away
+            zout.writestr(zipfile.ZipInfo(at, (2026, 1, 1, 0, 0, 0)), data,
                           zipfile.ZIP_DEFLATED if deflate else zipfile.ZIP_STORED, 6 if deflate else None)
     zin.close()
     os.replace(tmpzip, pack)
